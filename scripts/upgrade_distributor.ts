@@ -6,7 +6,7 @@ const proxyAddress = "0x040037d4c8cb2784d47a75Aa20e751CDB1E8971A";
 async function main() {
   // await deployDirect(hre, "ListaToken", owner);
 
-  validateUpgrade(hre, "contracts/old/VeListaDistributor.sol:VeListaDistributor", "contracts/VeListaDistributor.sol:VeListaDistributor");
+  await validateUpgrade(hre, "contracts/old/VeListaDistributor.sol:VeListaDistributor", "contracts/VeListaDistributor.sol:VeListaDistributor");
   const oldDistributor = await hre.ethers.getContractFactory("contracts/old/VeListaDistributor.sol:VeListaDistributor");
   await hre.upgrades.forceImport(proxyAddress, oldDistributor);
 
