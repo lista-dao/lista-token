@@ -76,8 +76,14 @@ contract BuybackTest is Test {
     deal(proxyAddress, 10000 ether);
   }
 
+  // Fixed test feeds for the recorded 1inch quotes only.
+  function peek(address asset) external view returns (uint256) {
+    return asset == oneInchNativeToken ? 600e8 : 1e8;
+  }
+
   function _swap(bytes memory _data) private {
-    vm.startPrank(bot);
+    vm.prank(manager);
+    buyback.setPriceGuard(address(this), 300);
     (, IBuyback.SwapDescription memory swapDesc, ) = abi.decode(
       sliceBytes(_data, 4, _data.length - 4),
       (address, IBuyback.SwapDescription, bytes)
@@ -104,7 +110,6 @@ contract BuybackTest is Test {
     uint256 amountOut = buyback.dailyBought(today);
     assertTrue(amountOut >= swapDesc.minReturnAmount);
     assertEq(amountOut, receiverBalanceAfter - receiverBalanceBefore);
-    vm.stopPrank();
   }
 
   function test_buyback() public {
@@ -137,9 +142,6 @@ contract BuybackTest is Test {
   }
 
   function test_buyback_with_native_token() public {
-    if (block.number != 43143645) {
-      return;
-    }
     bytes
       memory data = hex"07ed2379000000000000000000000000e37e799d5077682fa0a244d46e5649f71457bd09000000000000000000000000eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee00000000000000000000000055d398326f99059ff775485246999027b3197955000000000000000000000000e37e799d5077682fa0a244d46e5649f71457bd0900000000000000000000000009702ea135d9d707dd51f530864f2b9220aad87b0000000000000000000000000000000000000000000000000de0b6b3a764000000000000000000000000000000000000000000000000001fe70d482aeb5d76590000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000012000000000000000000000000000000000000000000000000000000000000000ff0000000000000000000000000000000000000000e10000b300006900001a4041bb4cdb9cbd36b01bd1cbaebf2de08d9173bc095cd0e30db002a000000000000000000000000000000000000000000000001fe70d482aeb5d7659ee63c1e50047a90a2d92a8367a91efa1906bfc8c1e05bf10c4bb4cdb9cbd36b01bd1cbaebf2de08d9173bc095c00a0f2fa6b6655d398326f99059ff775485246999027b3197955000000000000000000000000000000000000000000000020398c1f85dba4397c0000000000000000456ccf6ce4c66ecb80a06c4eca2755d398326f99059ff775485246999027b3197955111111125421ca6dc452d289314280a0f8842a6500b3276493";
     _swap(data);
@@ -347,38 +349,42 @@ contract BuybackTest is Test {
 
   function test_swapPancakeRouterERC20() public {
     vm.startPrank(manager);
+    buyback.setPriceGuard(0xf3afD82A4071f272F403dC176916141f44E6c750, 300);
     buyback.setRouterWhitelist(pancakeRouter, true);
+    buyback.setSwapRoute(pancakeRouter, pancakeRouter, IPancakeRouter.exactInput.selector, true);
     vm.stopPrank();
 
     IPancakeRouter.ExactInputParams memory params = IPancakeRouter.ExactInputParams({
       path: abi.encodePacked(tokenIn, uint24(500), tokenOut),
       recipient: buyback.receiver(),
       amountIn: 1 ether,
-      amountOutMinimum: 0
+      amountOutMinimum: 1
     });
     bytes memory data = abi.encodeWithSelector(IPancakeRouter.exactInput.selector, params);
 
     vm.startPrank(bot);
-    buyback.buyback(pancakeRouter, tokenIn, tokenOut, 1 ether, 0, data);
+    buyback.buyback(pancakeRouter, tokenIn, tokenOut, 1 ether, 1, data);
     vm.stopPrank();
   }
 
   function test_swapPancakeRouterNative() public {
     vm.deal(address(buyback), 1 ether);
     vm.startPrank(manager);
+    buyback.setPriceGuard(0xf3afD82A4071f272F403dC176916141f44E6c750, 300);
     buyback.setRouterWhitelist(pancakeRouter, true);
+    buyback.setSwapRoute(pancakeRouter, pancakeRouter, IPancakeRouter.exactInput.selector, true);
     vm.stopPrank();
 
     IPancakeRouter.ExactInputParams memory params = IPancakeRouter.ExactInputParams({
       path: abi.encodePacked(WBNB, uint24(500), tokenOut),
       recipient: buyback.receiver(),
       amountIn: 1 ether,
-      amountOutMinimum: 0
+      amountOutMinimum: 1
     });
     bytes memory data = abi.encodeWithSelector(IPancakeRouter.exactInput.selector, params);
 
     vm.startPrank(bot);
-    buyback.buyback(pancakeRouter, buyback.SWAP_NATIVE_TOKEN_ADDRESS(), tokenOut, 1 ether, 0, data);
+    buyback.buyback(pancakeRouter, buyback.SWAP_NATIVE_TOKEN_ADDRESS(), tokenOut, 1 ether, 1, data);
     vm.stopPrank();
   }
 
