@@ -95,6 +95,7 @@ contract ListaAutoBuyBackTest is Test {
         listaAutoBuyBack.changeDefaultReceiver(address(0x1A11AA));
         listaAutoBuyBack.setTokenWhitelist(lisUSD, true);
         listaAutoBuyBack.setTokenWhitelist(lista, true);
+        listaAutoBuyBack.setListaToken(lista);
         vm.stopPrank();
 
         assertEq(address(0x1A11AA), listaAutoBuyBack.defaultReceiver());
@@ -106,17 +107,19 @@ contract ListaAutoBuyBackTest is Test {
     }
 
     function test_autoBuyBack_buyback_invalid_balance() public {
-        deal(lisUSD, address(listaAutoBuyBack), 1e17);
+        // swap data below carries amount = 1e17; fund less than that
+        deal(lisUSD, address(listaAutoBuyBack), 1e16);
         vm.startPrank(admin);
         listaAutoBuyBack.setTokenWhitelist(lisUSD, true);
         listaAutoBuyBack.setTokenWhitelist(lista, true);
+        listaAutoBuyBack.setListaToken(lista);
         vm.stopPrank();
 
         bytes memory data = hex"07ed2379000000000000000000000000e37e799d5077682fa0a244d46e5649f71457bd090000000000000000000000000782b6d8c4551b9760e74c0545a9bcd90bdc41e5000000000000000000000000fceb31a79f71ac9cbdcf853519c1b12d379edc46000000000000000000000000e37e799d5077682fa0a244d46e5649f71457bd0900000000000000000000000078ab74c7ec3592b5298cb912f31bd8fb80a57dc0000000000000000000000000000000000000000000000000016345785d8a000000000000000000000000000000000000000000000000000003f06640a9221e160000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000012000000000000000000000000000000000000000000000000000000000000001c30000000000000000000000000000000000000000000000000001a500017700a007e5c0d20000000000000000000000000000000000000000000000000001530000f051200520451b19ad0bb00ed35ef391086a692cfc74b20782b6d8c4551b9760e74c0545a9bcd90bdc41e500449908fc8b0000000000000000000000000782b6d8c4551b9760e74c0545a9bcd90bdc41e500000000000000000000000055d398326f99059ff775485246999027b319795500000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001000000000000000000000000e37e799d5077682fa0a244d46e5649f71457bd090000000000000000000000000000000000000000000000000000000066d57bb802a000000000000000000000000000000000000000000000000003f06640a9221e16ee63c1e5812c533e2c2b4fd1172b5a0a0178805be1526a15a755d398326f99059ff775485246999027b3197955111111125421ca6dc452d289314280a0f8842a650020d6bdbf78fceb31a79f71ac9cbdcf853519c1b12d379edc46111111125421ca6dc452d289314280a0f8842a65000000000000000000000000000000000000000000000000000000000098dd6ed1";
 
         vm.startPrank(bot);
         vm.expectRevert("insufficient balance");
-        listaAutoBuyBack.buyback(lisUSD, 1e18, oneInchRouter, data);
+        listaAutoBuyBack.buyback(lisUSD, 1e17, oneInchRouter, data);
         vm.stopPrank();
     }
 
@@ -183,33 +186,40 @@ contract ListaAutoBuyBackTest is Test {
         vm.stopPrank();
     }
 
+    // Use USDT as the fixed output fixture for these existing liquid PancakeSwap paths.
+    function _configurePancakeRoute() private {
+        listaAutoBuyBack.setRouterWhitelist(pancakeRouter, true);
+        listaAutoBuyBack.setSwapRoute(pancakeRouter, pancakeRouter, IPancakeRouter.exactInput.selector, true);
+        listaAutoBuyBack.setTokenWhitelist(USDT, true);
+        listaAutoBuyBack.setListaToken(USDT);
+        listaAutoBuyBack.setPriceGuard(0xf3afD82A4071f272F403dC176916141f44E6c750, WBNB, 300);
+    }
+
     function test_swapPancakeRouterERC20() public {
         deal(lisUSD, address(listaAutoBuyBack), 1 ether);
         vm.startPrank(admin);
-        listaAutoBuyBack.setRouterWhitelist(pancakeRouter, true);
+        _configurePancakeRoute();
         listaAutoBuyBack.setTokenWhitelist(lisUSD, true);
-        listaAutoBuyBack.setTokenWhitelist(USDT, true);
         vm.stopPrank();
 
         IPancakeRouter.ExactInputParams memory params = IPancakeRouter.ExactInputParams({
             path: abi.encodePacked(lisUSD, uint24(500), USDT),
             recipient: listaAutoBuyBack.defaultReceiver(),
             amountIn: 1 ether,
-            amountOutMinimum: 0
+            amountOutMinimum: 1
         });
         bytes memory data = abi.encodeWithSelector(IPancakeRouter.exactInput.selector, params);
 
         vm.startPrank(bot);
-        listaAutoBuyBack.buyback(pancakeRouter, lisUSD, USDT, 1 ether, 0, data);
+        listaAutoBuyBack.buyback(pancakeRouter, lisUSD, USDT, 1 ether, 1, data);
         vm.stopPrank();
     }
 
     function test_swapPancakeRouterNative() public {
         vm.deal(address(listaAutoBuyBack), 1 ether);
         vm.startPrank(admin);
-        listaAutoBuyBack.setRouterWhitelist(pancakeRouter, true);
+        _configurePancakeRoute();
         listaAutoBuyBack.setTokenWhitelist(lisUSD, true);
-        listaAutoBuyBack.setTokenWhitelist(USDT, true);
         listaAutoBuyBack.setTokenWhitelist(listaAutoBuyBack.SWAP_NATIVE_TOKEN_ADDRESS(), true);
         vm.stopPrank();
 
@@ -217,12 +227,12 @@ contract ListaAutoBuyBackTest is Test {
             path: abi.encodePacked(WBNB, uint24(500), USDT),
             recipient: listaAutoBuyBack.defaultReceiver(),
             amountIn: 1 ether,
-            amountOutMinimum: 0
+            amountOutMinimum: 1
         });
         bytes memory data = abi.encodeWithSelector(IPancakeRouter.exactInput.selector, params);
 
         vm.startPrank(bot);
-        listaAutoBuyBack.buyback(pancakeRouter, listaAutoBuyBack.SWAP_NATIVE_TOKEN_ADDRESS(), USDT, 1 ether, 0, data);
+        listaAutoBuyBack.buyback(pancakeRouter, listaAutoBuyBack.SWAP_NATIVE_TOKEN_ADDRESS(), USDT, 1 ether, 1, data);
         vm.stopPrank();
     }
 

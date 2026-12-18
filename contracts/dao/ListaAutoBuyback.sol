@@ -5,8 +5,8 @@ import "@openzeppelin/contracts-upgradeable/proxy/utils/Initializable.sol";
 import "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 import "@openzeppelin/contracts-upgradeable/access/AccessControlUpgradeable.sol";
-import "@openzeppelin/contracts/utils/math/Math.sol";
 import "../buyback/library/RevertReasonParser.sol";
+import "../buyback/library/BuybackPriceGuard.sol";
 
 /**
   * @title ListaAutoBuyBack
@@ -40,9 +40,18 @@ contract ListaAutoBuyback is Initializable, AccessControlUpgradeable {
     event RouterChanged(address indexed router, bool added);
     event TokenWhitelistChanged(address indexed token, bool added);
     event AdminTransfer(address token, uint256 amount);
-
+    event Paused(address account);
+    event Unpaused(address account);
+    event PriceGuardChanged(address indexed priceOracle, address indexed nativePriceAsset, uint256 maxSlippageBps);
+    event SwapRouteChanged(address indexed router, address indexed spender, bytes4 indexed selector, bool allowed);
+    event ListaTokenSet(address indexed token);
 
     bytes32 public constant BOT = keccak256("BOT");
+    bytes32 public constant MANAGER = keccak256("MANAGER");
+    bytes32 public constant PAUSER = keccak256("PAUSER");
+
+    // upper bound of maxSlippageBps (10%)
+    uint256 public constant MAX_SLIPPAGE_BPS_CEILING = 1_000;
 
     bytes4 public constant SWAP_FUNCTION_SELECTOR = bytes4(keccak256("swap(address,(address,address,address,address,uint256,uint256,uint256),bytes)"));
     address public constant SWAP_NATIVE_TOKEN_ADDRESS = 0xEeeeeEeeeEeEeeEeEeEeeEEEeeeeEeeeeeeeEEeE;
@@ -62,6 +71,33 @@ contract ListaAutoBuyback is Initializable, AccessControlUpgradeable {
     mapping(uint256 => uint256) public dailyBought;
 
     mapping(address => bool) public tokenWhitelist;
+
+    // Append the pause flag and reentrancy lock after the existing proxy storage fields.
+    bool public paused;
+    // 0 / 1 = not entered, 2 = entered
+    uint256 private _reentrancyStatus;
+
+    // price oracle used to derive the minimum swap output
+    address public priceOracle;
+    // asset used to price the native token in the oracle (e.g. WBNB)
+    address public nativePriceAsset;
+    // tolerated shortfall of a swap's output against the oracle fair value, in bps
+    uint256 public maxSlippageBps;
+    // Raw swap calldata is allowed only for an explicitly approved router/spender/selector.
+    mapping(address => mapping(address => mapping(bytes4 => bool))) public swapRoutes;
+    address public listaToken;
+
+    modifier whenNotPaused() {
+        require(!paused, "Pausable: paused");
+        _;
+    }
+
+    modifier nonReentrant() {
+        require(_reentrancyStatus != 2, "ReentrancyGuard: reentrant call");
+        _reentrancyStatus = 2;
+        _;
+        _reentrancyStatus = 1;
+    }
 
     /// @custom:oz-upgrades-unsafe-allow constructor
     constructor() {
@@ -98,6 +134,8 @@ contract ListaAutoBuyback is Initializable, AccessControlUpgradeable {
     function buyback(address _tokenIn, uint256 _amountIn, address _1inchRouter, bytes calldata _data)
         external
         onlyRole(BOT)
+        nonReentrant
+        whenNotPaused
     {
         require(_amountIn > 0, "amountIn is zero");
         require(routerWhitelist[_1inchRouter], "router not whitelisted");
@@ -107,27 +145,37 @@ contract ListaAutoBuyback is Initializable, AccessControlUpgradeable {
 
         require(_tokenIn == swapDesc.srcToken, "Invalid swap input token");
         require(tokenWhitelist[swapDesc.dstToken], "token out not whitelisted");
+        require(swapDesc.dstToken == listaToken, "Invalid swap output token");
         require(address(swapDesc.dstReceiver) == defaultReceiver, "Invalid receiver");
-        require(swapDesc.amount > 0, "Invalid swap input amount");
+        require(swapDesc.amount == _amountIn, "Invalid swap input amount");
+        require(_tokenIn != swapDesc.dstToken, "same token");
+        require(swapDesc.minReturnAmount > 0, "zero min out");
 
         require(_extractDstReceiver(_data) == defaultReceiver, "invalid dst receiver of _data");
-        require(IERC20(_tokenIn).balanceOf(address(this)) >= _amountIn, "insufficient balance");
+        uint256 beforeTokenIn = IERC20(_tokenIn).balanceOf(address(this));
+        require(beforeTokenIn >= _amountIn, "insufficient balance");
         // Approves the 1inch router contract to spend the specified amount of _tokenIn
-        IERC20(_tokenIn).approve(_1inchRouter, _amountIn);
+        IERC20(_tokenIn).forceApprove(_1inchRouter, _amountIn);
 
         // Calls the 1inch router contract to execute the trade, using the swap function call data provided in '_data'
         // receiver address should already be defined in data
+        uint256 beforeReceiverOut = IERC20(swapDesc.dstToken).balanceOf(defaultReceiver);
         (bool success, bytes memory result) = _1inchRouter.call(_data);
         if (!success) {
             revert(RevertReasonParser.parse(result, "1inch call failed: "));
         }
+        IERC20(_tokenIn).forceApprove(_1inchRouter, 0);
 
-        (uint256 amountOut,) = abi.decode(result, (uint256, uint256));
+        // Measure output from the change in the receiver's balance.
+        uint256 amountOut = IERC20(swapDesc.dstToken).balanceOf(defaultReceiver) - beforeReceiverOut;
         require(amountOut >= swapDesc.minReturnAmount, "insufficient output amount");
+        uint256 spent = beforeTokenIn - IERC20(_tokenIn).balanceOf(address(this));
+        require(spent <= _amountIn, "exceed amount in");
+        _checkOracleMinOut(_tokenIn, swapDesc.dstToken, spent, amountOut);
         uint256 today = block.timestamp / DAY * DAY;
         dailyBought[today] = dailyBought[today] + amountOut;
 
-        emit BoughtBack(_tokenIn, _amountIn, amountOut);
+        emit BoughtBack(_tokenIn, spent, amountOut);
     }
 
     /// @dev buy back tokens using router
@@ -144,7 +192,7 @@ contract ListaAutoBuyback is Initializable, AccessControlUpgradeable {
         uint256 _amountIn,
         uint256 _amountOutMin,
         bytes calldata _swapData
-    ) external onlyRole(BOT) {
+    ) external onlyRole(BOT) nonReentrant whenNotPaused {
         _buyback(_router, _router, _tokenIn, _tokenOut, _amountIn, _amountOutMin, _swapData);
     }
 
@@ -164,7 +212,7 @@ contract ListaAutoBuyback is Initializable, AccessControlUpgradeable {
         uint256 _amountIn,
         uint256 _amountOutMin,
         bytes calldata _swapData
-    ) external onlyRole(BOT) {
+    ) external onlyRole(BOT) nonReentrant whenNotPaused {
         _buyback(_router, _spender, _tokenIn, _tokenOut, _amountIn, _amountOutMin, _swapData);
     }
 
@@ -181,29 +229,138 @@ contract ListaAutoBuyback is Initializable, AccessControlUpgradeable {
         require(tokenWhitelist[_tokenOut], "token not whitelisted");
         require(routerWhitelist[_router], "router not whitelisted");
         require(routerWhitelist[_spender], "spender not whitelisted");
+        require(_tokenOut == listaToken, "Invalid swap output token");
+        require(_amountIn > 0, "zero amount in");
+        require(_amountOutMin > 0, "zero min out");
+        require(_tokenIn != _tokenOut, "same token");
+        require(_swapData.length >= 4 && swapRoutes[_router][_spender][bytes4(_swapData[:4])], "route not allowed");
 
+        (uint256 actualAmountIn, uint256 actualAmountOut) =
+            _swapAndMeasure(_router, _spender, _tokenIn, _tokenOut, _amountIn, _swapData);
+
+        require(actualAmountIn <= _amountIn, "exceed amount in");
+        require(actualAmountOut >= _amountOutMin, "not enough profit");
+        _checkOracleMinOut(_tokenIn, _tokenOut, actualAmountIn, actualAmountOut);
+
+        dailyBought[(block.timestamp / DAY) * DAY] += actualAmountOut;
+
+        emit BoughtBack(_router, _tokenIn, _tokenOut, actualAmountIn, actualAmountOut);
+    }
+
+    /// @dev Forward only the new balance and count the receiver's net increase, including direct payments.
+    function _swapAndMeasure(
+        address _router,
+        address _spender,
+        address _tokenIn,
+        address _tokenOut,
+        uint256 _amountIn,
+        bytes calldata _swapData
+    ) private returns (uint256 actualAmountIn, uint256 actualAmountOut) {
         uint256 beforeTokenIn = _getTokenBalance(_tokenIn, address(this));
         uint256 beforeTokenOut = _getTokenBalance(_tokenOut, address(this));
+        uint256 beforeReceiverOut = _getTokenBalance(_tokenOut, defaultReceiver);
 
+        _callRouter(_router, _spender, _tokenIn, _amountIn, _swapData);
+
+        actualAmountIn = beforeTokenIn - _getTokenBalance(_tokenIn, address(this));
+        uint256 heldAmountOut = _getTokenBalance(_tokenOut, address(this)) - beforeTokenOut;
+        if (heldAmountOut > 0) IERC20(_tokenOut).safeTransfer(defaultReceiver, heldAmountOut);
+        actualAmountOut = _getTokenBalance(_tokenOut, defaultReceiver) - beforeReceiverOut;
+    }
+
+    function _callRouter(
+        address _router,
+        address _spender,
+        address _tokenIn,
+        uint256 _amountIn,
+        bytes calldata _swapData
+    ) private {
         bool isNativeTokenIn = (_tokenIn == SWAP_NATIVE_TOKEN_ADDRESS);
         if (!isNativeTokenIn) {
-            IERC20(_tokenIn).safeApprove(_spender, _amountIn);
+            IERC20(_tokenIn).forceApprove(_spender, _amountIn);
         }
         (bool success, ) = _router.call{value: isNativeTokenIn ? _amountIn : 0}(_swapData);
         require(success, "swap failed");
         if (!isNativeTokenIn) {
-            IERC20(_tokenIn).safeApprove(_spender, 0);
+            IERC20(_tokenIn).forceApprove(_spender, 0);
         }
+    }
 
-        uint256 actualAmountIn = beforeTokenIn - _getTokenBalance(_tokenIn, address(this));
-        uint256 actualAmountOut = _getTokenBalance(_tokenOut, address(this)) - beforeTokenOut;
+    /// @dev Check the output against the oracle minimum for the amount spent.
+    function _checkOracleMinOut(
+        address _tokenIn,
+        address _tokenOut,
+        uint256 _amountIn,
+        uint256 _amountOut
+    ) internal view {
+        require(_amountOut > 0, "zero amount out");
+        require(_amountIn > 0, "zero amount in");
+        require(
+            _amountOut >= BuybackPriceGuard.minAmountOut(
+                priceOracle, nativePriceAsset, _tokenIn, _tokenOut, _amountIn, maxSlippageBps
+            ),
+            "below oracle min out"
+        );
+    }
 
-        require(actualAmountIn <= _amountIn, "exceed amount in");
-        require(actualAmountOut >= _amountOutMin, "not enough profit");
+    /**
+     * @dev set the oracle price guard parameters
+     * @param _priceOracle price oracle address
+     * @param _nativePriceAsset asset used to price the native token (e.g. WBNB)
+     * @param _maxSlippageBps tolerated shortfall against the oracle fair value, in bps
+     */
+    function setPriceGuard(address _priceOracle, address _nativePriceAsset, uint256 _maxSlippageBps)
+        external
+        onlyRole(DEFAULT_ADMIN_ROLE)
+    {
+        require(_priceOracle != address(0), "Invalid price oracle");
+        require(_nativePriceAsset != address(0), "Invalid native price asset");
+        require(_maxSlippageBps <= MAX_SLIPPAGE_BPS_CEILING, "Slippage too high");
 
-        IERC20(_tokenOut).safeTransfer(defaultReceiver, actualAmountOut);
+        priceOracle = _priceOracle;
+        nativePriceAsset = _nativePriceAsset;
+        maxSlippageBps = _maxSlippageBps;
+        emit PriceGuardChanged(_priceOracle, _nativePriceAsset, _maxSlippageBps);
+    }
 
-        emit BoughtBack(_router, _tokenIn, _tokenOut, actualAmountIn, actualAmountOut);
+    /// @dev Set the permission for a router, spender and function selector.
+    function setSwapRoute(address router, address spender, bytes4 selector, bool allowed)
+        external
+        onlyRole(DEFAULT_ADMIN_ROLE)
+    {
+        if (allowed) {
+            require(routerWhitelist[router] && routerWhitelist[spender], "route not whitelisted");
+            require(selector != bytes4(0), "invalid selector");
+        }
+        swapRoutes[router][spender][selector] = allowed;
+        emit SwapRouteChanged(router, spender, selector, allowed);
+    }
+
+    /// @dev Revoke BOT without changing its role admin.
+    function revokeBot(address account) external onlyRole(MANAGER) {
+        _revokeRole(BOT, account);
+    }
+
+    /// @dev One-time output binding for new and upgraded proxies. The token must also stay whitelisted.
+    function setListaToken(address token) external onlyRole(DEFAULT_ADMIN_ROLE) {
+        require(listaToken == address(0), "LISTA already set");
+        require(token.code.length > 0 && tokenWhitelist[token], "invalid LISTA");
+        listaToken = token;
+        emit ListaTokenSet(token);
+    }
+
+    /// @dev pause buybacks
+    function pause() external onlyRole(PAUSER) {
+        require(!paused, "Pausable: paused");
+        paused = true;
+        emit Paused(msg.sender);
+    }
+
+    /// @dev resume buybacks
+    function unpause() external onlyRole(MANAGER) {
+        require(paused, "Pausable: not paused");
+        paused = false;
+        emit Unpaused(msg.sender);
     }
 
     function adminTransfer(address _token, uint256 _amount) external onlyRole(DEFAULT_ADMIN_ROLE) {
@@ -221,7 +378,7 @@ contract ListaAutoBuyback is Initializable, AccessControlUpgradeable {
      * @param _token token address
      * @param _amount token amount
      */
-    function withdraw(address _token, uint256 _amount) external onlyRole(BOT) {
+    function withdraw(address _token, uint256 _amount) external onlyRole(BOT) nonReentrant whenNotPaused {
         require(tokenWhitelist[_token] || _token == SWAP_NATIVE_TOKEN_ADDRESS, "Token not whitelisted");
         require(_amount > 0, "Invalid amount");
         if (_token == SWAP_NATIVE_TOKEN_ADDRESS) {

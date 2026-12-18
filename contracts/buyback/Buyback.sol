@@ -9,6 +9,7 @@ import "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 import "@openzeppelin/contracts-upgradeable/proxy/utils/UUPSUpgradeable.sol";
 
 import "./library/RevertReasonParser.sol";
+import "./library/BuybackPriceGuard.sol";
 import "./interfaces/IBuyback.sol";
 
 contract Buyback is
@@ -34,6 +35,9 @@ contract Buyback is
 
   address public constant SWAP_NATIVE_TOKEN_ADDRESS = 0xEeeeeEeeeEeEeeEeEeEeeEEEeeeeEeeeeeeeEEeE;
 
+  // upper bound of maxSlippageBps (10%)
+  uint256 public constant MAX_SLIPPAGE_BPS_CEILING = 1_000;
+
   /* ============ State Variables ============ */
   // swap router whitelist
   mapping(address => bool) public routerWhitelist;
@@ -45,6 +49,14 @@ contract Buyback is
   address public receiver;
   // daily Bought
   mapping(uint256 => uint256) public dailyBought;
+  // price oracle used to derive the minimum swap output
+  address public priceOracle;
+  // asset used to price the native token in the oracle (e.g. WBNB)
+  address public nativePriceAsset;
+  // tolerated shortfall of a swap's output against the oracle fair value, in bps
+  uint256 public maxSlippageBps;
+  // Raw swap calldata is allowed only for an explicitly approved router/spender/selector.
+  mapping(address => mapping(address => mapping(bytes4 => bool))) public swapRoutes;
 
   /* ============ Events ============ */
   event BoughtBack(address indexed tokenIn, address indexed tokenOut, uint256 amountIn, uint256 amountOut);
@@ -67,6 +79,8 @@ contract Buyback is
   event RouterChanged(address indexed router, bool added);
   event TokenInChanged(address indexed token, bool added);
   event EmergencyWithdraw(address token, uint256 amount);
+  event PriceGuardChanged(address indexed priceOracle, address indexed nativePriceAsset, uint256 maxSlippageBps);
+  event SwapRouteChanged(address indexed router, address indexed spender, bytes4 indexed selector, bool allowed);
 
   /// @custom:oz-upgrades-unsafe-allow constructor
   constructor() {
@@ -138,28 +152,36 @@ contract Buyback is
     require(address(swapDesc.dstToken) == tokenOut, "Invalid swap output token");
     require(address(swapDesc.dstReceiver) == receiver, "Invalid receiver");
     require(swapDesc.amount > 0, "Invalid swap input amount");
+    require(address(swapDesc.srcToken) != tokenOut, "same token");
+    require(swapDesc.minReturnAmount > 0, "zero min out");
 
-    bool isNativeSrcToken = address(swapDesc.srcToken) == SWAP_NATIVE_TOKEN_ADDRESS ? true : false;
-    uint256 srcTokenBalance = isNativeSrcToken ? address(this).balance : swapDesc.srcToken.balanceOf(address(this));
+    bool isNativeSrcToken = address(swapDesc.srcToken) == SWAP_NATIVE_TOKEN_ADDRESS;
+    uint256 srcTokenBalance = _getTokenBalance(address(swapDesc.srcToken), address(this));
     require(srcTokenBalance >= swapDesc.amount, "Insufficient balance of swap input token");
 
     if (!isNativeSrcToken) {
-      swapDesc.srcToken.approve(_1inchRouter, swapDesc.amount);
+      swapDesc.srcToken.forceApprove(_1inchRouter, swapDesc.amount);
     }
     uint256 beforeBalance = swapDesc.dstToken.balanceOf(receiver);
     (bool success, bytes memory result) = _1inchRouter.call{ value: isNativeSrcToken ? swapDesc.amount : 0 }(_data);
     if (!success) {
       revert(RevertReasonParser.parse(result, "1inch call failed: "));
     }
+    if (!isNativeSrcToken) {
+      swapDesc.srcToken.forceApprove(_1inchRouter, 0);
+    }
     uint256 afterBalance = swapDesc.dstToken.balanceOf(receiver);
     uint256 diff = afterBalance - beforeBalance;
     (uint256 amountOut, ) = abi.decode(result, (uint256, uint256));
     require(amountOut == diff && amountOut >= swapDesc.minReturnAmount, "Invalid swap output amount");
+    uint256 spent = srcTokenBalance - _getTokenBalance(address(swapDesc.srcToken), address(this));
+    require(spent <= swapDesc.amount, "exceed amount in");
+    _checkOracleMinOut(address(swapDesc.srcToken), tokenOut, spent, amountOut);
 
     uint256 today = (block.timestamp / DAY) * DAY;
     dailyBought[today] = dailyBought[today] + amountOut;
 
-    emit BoughtBack(address(swapDesc.srcToken), address(swapDesc.dstToken), swapDesc.amount, amountOut);
+    emit BoughtBack(address(swapDesc.srcToken), address(swapDesc.dstToken), spent, amountOut);
   }
 
   /// @dev buy back tokens using router
@@ -199,6 +221,7 @@ contract Buyback is
   ) external onlyRole(BOT) nonReentrant whenNotPaused {
     _buyback(_router, _spender, _tokenIn, _tokenOut, _amountIn, _amountOutMin, _swapData);
   }
+
   function _buyback(
     address _router,
     address _spender,
@@ -212,31 +235,113 @@ contract Buyback is
     require(tokenOut == _tokenOut, "token not whitelisted");
     require(routerWhitelist[_router], "router not whitelisted");
     require(routerWhitelist[_spender], "spender not whitelisted");
+    require(_amountIn > 0, "zero amount in");
+    require(_amountOutMin > 0, "zero min out");
+    require(_tokenIn != _tokenOut, "same token");
+    require(_swapData.length >= 4 && swapRoutes[_router][_spender][bytes4(_swapData[:4])], "route not allowed");
 
-    uint256 beforeTokenIn = _getTokenBalance(_tokenIn, address(this));
-    uint256 beforeTokenOut = _getTokenBalance(_tokenOut, address(this));
-    {
-      bool isNativeTokenIn = (_tokenIn == SWAP_NATIVE_TOKEN_ADDRESS);
-      if (!isNativeTokenIn) {
-        IERC20(_tokenIn).safeApprove(_spender, _amountIn);
-      }
-      (bool success, ) = _router.call{ value: isNativeTokenIn ? _amountIn : 0 }(_swapData);
-      require(success, "swap failed");
-
-      if (!isNativeTokenIn) {
-        IERC20(_tokenIn).safeApprove(_spender, 0);
-      }
-    }
-
-    uint256 actualAmountIn = beforeTokenIn - _getTokenBalance(_tokenIn, address(this));
-    uint256 actualAmountOut = _getTokenBalance(_tokenOut, address(this)) - beforeTokenOut;
+    (uint256 actualAmountIn, uint256 actualAmountOut) =
+      _swapAndMeasure(_router, _spender, _tokenIn, _tokenOut, _amountIn, _swapData);
 
     require(actualAmountIn <= _amountIn, "exceed amount in");
     require(actualAmountOut >= _amountOutMin, "not enough profit");
+    _checkOracleMinOut(_tokenIn, _tokenOut, actualAmountIn, actualAmountOut);
 
-    IERC20(_tokenOut).safeTransfer(receiver, actualAmountOut);
+    dailyBought[(block.timestamp / DAY) * DAY] += actualAmountOut;
 
     emit BoughtBack(_router, _spender, _tokenIn, _tokenOut, actualAmountIn, actualAmountOut);
+  }
+
+  /// @dev Forward only the new balance and count the receiver's net increase, including direct payments.
+  function _swapAndMeasure(
+    address _router,
+    address _spender,
+    address _tokenIn,
+    address _tokenOut,
+    uint256 _amountIn,
+    bytes calldata _swapData
+  ) private returns (uint256 actualAmountIn, uint256 actualAmountOut) {
+    uint256 beforeTokenIn = _getTokenBalance(_tokenIn, address(this));
+    uint256 beforeTokenOut = _getTokenBalance(_tokenOut, address(this));
+    uint256 beforeReceiverOut = _getTokenBalance(_tokenOut, receiver);
+
+    _callRouter(_router, _spender, _tokenIn, _amountIn, _swapData);
+
+    actualAmountIn = beforeTokenIn - _getTokenBalance(_tokenIn, address(this));
+    uint256 heldAmountOut = _getTokenBalance(_tokenOut, address(this)) - beforeTokenOut;
+    if (heldAmountOut > 0) IERC20(_tokenOut).safeTransfer(receiver, heldAmountOut);
+    actualAmountOut = _getTokenBalance(_tokenOut, receiver) - beforeReceiverOut;
+  }
+
+  function _callRouter(
+    address _router,
+    address _spender,
+    address _tokenIn,
+    uint256 _amountIn,
+    bytes calldata _swapData
+  ) private {
+    bool isNativeTokenIn = (_tokenIn == SWAP_NATIVE_TOKEN_ADDRESS);
+    if (!isNativeTokenIn) {
+      IERC20(_tokenIn).forceApprove(_spender, _amountIn);
+    }
+    (bool success, ) = _router.call{ value: isNativeTokenIn ? _amountIn : 0 }(_swapData);
+    require(success, "swap failed");
+
+    if (!isNativeTokenIn) {
+      IERC20(_tokenIn).forceApprove(_spender, 0);
+    }
+  }
+
+  /// @dev Check the output against the oracle minimum for the amount spent.
+  function _checkOracleMinOut(
+    address _tokenIn,
+    address _tokenOut,
+    uint256 _amountIn,
+    uint256 _amountOut
+  ) internal view {
+    require(_amountOut > 0, "zero amount out");
+    require(_amountIn > 0, "zero amount in");
+    require(
+      _amountOut >=
+        BuybackPriceGuard.minAmountOut(priceOracle, nativePriceAsset, _tokenIn, _tokenOut, _amountIn, maxSlippageBps),
+      "below oracle min out"
+    );
+  }
+
+  /**
+   * @dev set the oracle price guard parameters
+   * @param _priceOracle - Address of the price oracle
+   * @param _nativePriceAsset - Asset used to price the native token (e.g. WBNB)
+   * @param _maxSlippageBps - Tolerated shortfall against the oracle fair value, in bps
+   */
+  function setPriceGuard(
+    address _priceOracle,
+    address _nativePriceAsset,
+    uint256 _maxSlippageBps
+  ) external onlyRole(MANAGER) {
+    require(_priceOracle != address(0), "Invalid price oracle");
+    require(_nativePriceAsset != address(0), "Invalid native price asset");
+    require(_maxSlippageBps <= MAX_SLIPPAGE_BPS_CEILING, "Slippage too high");
+
+    priceOracle = _priceOracle;
+    nativePriceAsset = _nativePriceAsset;
+    maxSlippageBps = _maxSlippageBps;
+    emit PriceGuardChanged(_priceOracle, _nativePriceAsset, _maxSlippageBps);
+  }
+
+  /// @dev Set the permission for a router, spender and function selector.
+  function setSwapRoute(address router, address spender, bytes4 selector, bool allowed) external onlyRole(MANAGER) {
+    if (allowed) {
+      require(routerWhitelist[router] && routerWhitelist[spender], "route not whitelisted");
+      require(selector != bytes4(0), "invalid selector");
+    }
+    swapRoutes[router][spender][selector] = allowed;
+    emit SwapRouteChanged(router, spender, selector, allowed);
+  }
+
+  /// @dev Revoke BOT without changing its role admin.
+  function revokeBot(address account) external onlyRole(MANAGER) {
+    _revokeRole(BOT, account);
   }
 
   /**
@@ -286,11 +391,11 @@ contract Buyback is
 
   /**
    * @dev allows admin to withdraw tokens for emergency or recover any other mistaken tokens.
-   * @param _token token address
+   * @param _token token address (address(0) or SWAP_NATIVE_TOKEN_ADDRESS for the native token)
    * @param _amount token amount
    */
   function emergencyWithdraw(address _token, uint256 _amount) external onlyRole(DEFAULT_ADMIN_ROLE) {
-    if (_token == address(0)) {
+    if (_token == address(0) || _token == SWAP_NATIVE_TOKEN_ADDRESS) {
       (bool success, ) = payable(msg.sender).call{ value: _amount }("");
       require(success, "Withdraw failed");
     } else {
@@ -304,7 +409,7 @@ contract Buyback is
    * @param _token token address
    * @param _amount token amount
    */
-  function withdraw(address _token, uint256 _amount) external onlyRole(BOT) {
+  function withdraw(address _token, uint256 _amount) external onlyRole(BOT) nonReentrant whenNotPaused {
     require(
       tokenInWhitelist[_token] || _token == SWAP_NATIVE_TOKEN_ADDRESS || _token == tokenOut,
       "Token not whitelisted"
