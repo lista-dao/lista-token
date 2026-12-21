@@ -53,8 +53,6 @@ contract Buyback is
   address public oracle;
   // tolerated shortfall of a swap's output against the oracle fair value, in bps
   uint256 public maxSlippageBps;
-  // Raw swap calldata is allowed only for an explicitly approved router/spender/selector.
-  mapping(address => mapping(address => mapping(bytes4 => bool))) public swapRoutes;
 
   /* ============ Events ============ */
   event BoughtBack(address indexed tokenIn, address indexed tokenOut, uint256 amountIn, uint256 amountOut);
@@ -78,7 +76,6 @@ contract Buyback is
   event TokenInChanged(address indexed token, bool added);
   event EmergencyWithdraw(address token, uint256 amount);
   event PriceGuardChanged(address indexed oracle, uint256 maxSlippageBps);
-  event SwapRouteChanged(address indexed router, address indexed spender, bytes4 indexed selector, bool allowed);
 
   /// @custom:oz-upgrades-unsafe-allow constructor
   constructor() {
@@ -237,7 +234,6 @@ contract Buyback is
     require(_amountIn > 0, "zero amount in");
     require(_amountOutMin > 0, "zero min out");
     require(_tokenIn != _tokenOut, "same token");
-    require(_swapData.length >= 4 && swapRoutes[_router][_spender][bytes4(_swapData[:4])], "route not allowed");
 
     (uint256 actualAmountIn, uint256 actualAmountOut) =
       _swapAndMeasure(_router, _spender, _tokenIn, _tokenOut, _amountIn, _swapData);
@@ -318,16 +314,6 @@ contract Buyback is
     oracle = _oracle;
     maxSlippageBps = _maxSlippageBps;
     emit PriceGuardChanged(_oracle, _maxSlippageBps);
-  }
-
-  /// @dev Set the permission for a router, spender and function selector.
-  function setSwapRoute(address router, address spender, bytes4 selector, bool allowed) external onlyRole(MANAGER) {
-    if (allowed) {
-      require(routerWhitelist[router] && routerWhitelist[spender], "route not whitelisted");
-      require(selector != bytes4(0), "invalid selector");
-    }
-    swapRoutes[router][spender][selector] = allowed;
-    emit SwapRouteChanged(router, spender, selector, allowed);
   }
 
   /// @dev Revoke BOT without changing its role admin.

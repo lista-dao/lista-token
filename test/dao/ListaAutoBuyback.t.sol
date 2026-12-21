@@ -191,7 +191,6 @@ contract ListaAutoBuyBackTest is Test {
     // Use USDT as the fixed output fixture for these existing liquid PancakeSwap paths.
     function _configurePancakeRoute() private {
         listaAutoBuyBack.setRouterWhitelist(pancakeRouter, true);
-        listaAutoBuyBack.setSwapRoute(pancakeRouter, pancakeRouter, IPancakeRouter.exactInput.selector, true);
         listaAutoBuyBack.setTokenWhitelist(USDT, true);
         listaAutoBuyBack.setListaToken(USDT);
         listaAutoBuyBack.setPriceGuard(0xf3afD82A4071f272F403dC176916141f44E6c750, 300);

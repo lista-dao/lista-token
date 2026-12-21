@@ -351,7 +351,6 @@ contract BuybackTest is Test {
     vm.startPrank(manager);
     buyback.setPriceGuard(0xf3afD82A4071f272F403dC176916141f44E6c750, 300);
     buyback.setRouterWhitelist(pancakeRouter, true);
-    buyback.setSwapRoute(pancakeRouter, pancakeRouter, IPancakeRouter.exactInput.selector, true);
     vm.stopPrank();
 
     IPancakeRouter.ExactInputParams memory params = IPancakeRouter.ExactInputParams({
@@ -372,7 +371,6 @@ contract BuybackTest is Test {
     vm.startPrank(manager);
     buyback.setPriceGuard(0xf3afD82A4071f272F403dC176916141f44E6c750, 300);
     buyback.setRouterWhitelist(pancakeRouter, true);
-    buyback.setSwapRoute(pancakeRouter, pancakeRouter, IPancakeRouter.exactInput.selector, true);
     vm.stopPrank();
 
     IPancakeRouter.ExactInputParams memory params = IPancakeRouter.ExactInputParams({

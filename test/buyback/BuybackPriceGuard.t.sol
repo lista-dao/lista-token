@@ -186,8 +186,6 @@ contract BuybackPriceGuardTest is GuardBase {
       )
     );
 
-    vm.prank(manager);
-    buyback.setSwapRoute(address(router), address(router), GuardRouter.rawSwap.selector, true);
     lisUSD.mint(address(buyback), 10_000 ether);
     unpriced.mint(address(buyback), 10_000 ether);
     vm.deal(address(buyback), 100 ether);
@@ -330,32 +328,21 @@ contract BuybackPriceGuardTest is GuardBase {
     vm.stopPrank();
   }
 
-  function test_raw_routeMustMatchSpenderAndSelector() public {
+  function test_raw_separateSpender_allowanceCleared() public {
     _enableGuard(300);
     GuardRouter spender = new GuardRouter();
     bytes memory data = abi.encodeCall(GuardRouter.swapWithSpender, (spender, lisUSD, usdt6, receiver));
-    vm.startPrank(manager);
-    buyback.setRouterWhitelist(address(spender), true);
-    buyback.setSwapRoute(address(router), address(spender), GuardRouter.swapWithSpender.selector, true);
-    vm.stopPrank();
 
-    vm.startPrank(bot);
-    vm.expectRevert("route not allowed");
-    buyback.buyback(address(router), address(lisUSD), address(usdt6), 100 ether, 1, data);
-    vm.expectRevert("route not allowed");
-    buyback.buyback(address(router), address(spender), address(lisUSD), address(usdt6), 100 ether, 1, hex"deadbeef");
-    vm.expectRevert("route not allowed");
-    buyback.buyback(address(router), address(lisUSD), address(usdt6), 100 ether, 1, hex"0102");
+    vm.prank(bot);
+    vm.expectRevert("spender not whitelisted");
     buyback.buyback(address(router), address(spender), address(lisUSD), address(usdt6), 110 ether, 1, data);
-    vm.stopPrank();
-    assertEq(lisUSD.allowance(address(buyback), address(spender)), 0);
-    assertEq(usdt6.balanceOf(receiver), 100e6);
 
     vm.prank(manager);
-    buyback.setSwapRoute(address(router), address(spender), GuardRouter.swapWithSpender.selector, false);
+    buyback.setRouterWhitelist(address(spender), true);
     vm.prank(bot);
-    vm.expectRevert("route not allowed");
-    buyback.buyback(address(router), address(spender), address(lisUSD), address(usdt6), 100 ether, 1, data);
+    buyback.buyback(address(router), address(spender), address(lisUSD), address(usdt6), 110 ether, 1, data);
+    assertEq(lisUSD.allowance(address(buyback), address(spender)), 0);
+    assertEq(usdt6.balanceOf(receiver), 100e6);
   }
 
   function test_forwardingFee_checkedAgainstNetOutput() public {
@@ -404,18 +391,6 @@ contract BuybackPriceGuardTest is GuardBase {
     vm.stopPrank();
     assertEq(buyback.oracle(), address(oracle));
     assertEq(buyback.maxSlippageBps(), 2_000);
-  }
-
-  function test_routeConfigurationRequiresManagerAndWhitelist() public {
-    vm.prank(bot);
-    vm.expectRevert();
-    buyback.setSwapRoute(address(router), address(router), GuardRouter.rawSwap.selector, false);
-    vm.startPrank(manager);
-    vm.expectRevert("route not whitelisted");
-    buyback.setSwapRoute(address(router), otherAccount, GuardRouter.rawSwap.selector, true);
-    vm.expectRevert("invalid selector");
-    buyback.setSwapRoute(address(router), address(router), bytes4(0), true);
-    vm.stopPrank();
   }
 
   function test_managerAdministersBotRole() public {
@@ -504,7 +479,6 @@ contract ListaAutoBuybackGuardTest is GuardBase {
     autoBuyback.setTokenWhitelist(address(lisUSD), true);
     autoBuyback.setTokenWhitelist(address(lista), true);
     autoBuyback.setTokenWhitelist(address(unpriced), true);
-    autoBuyback.setSwapRoute(address(router), address(router), GuardRouter.rawSwap.selector, true);
     autoBuyback.grantRole(autoBuyback.MANAGER(), manager);
     autoBuyback.grantRole(autoBuyback.PAUSER(), pauser);
     vm.stopPrank();
@@ -529,8 +503,6 @@ contract ListaAutoBuybackGuardTest is GuardBase {
     bytes32 botRole = autoBuyback.BOT();
     vm.prank(manager);
     autoBuyback.grantRole(botRole, address(router));
-    vm.prank(admin);
-    autoBuyback.setSwapRoute(address(router), address(router), GuardRouter.swapWithCallback.selector, true);
     bytes memory data = abi.encodeCall(GuardRouter.swapWithCallback, (lisUSD, lista, receiver));
     vm.prank(bot);
     autoBuyback.buyback(address(router), address(lisUSD), address(lista), 100 ether, 1, data);
@@ -657,8 +629,6 @@ contract ListaAutoBuybackGuardTest is GuardBase {
     autoBuyback.buyback(address(router), address(lisUSD), address(lista), 100 ether, 1, data);
     vm.expectRevert();
     autoBuyback.setListaToken(address(lista));
-    vm.expectRevert();
-    autoBuyback.setSwapRoute(address(router), address(router), GuardRouter.rawSwap.selector, false);
     vm.stopPrank();
     vm.prank(admin);
     vm.expectRevert("invalid LISTA");
@@ -691,13 +661,11 @@ contract ListaAutoBuybackGuardTest is GuardBase {
     vm.stopPrank();
   }
 
-  function test_raw_requireRouteMinAndOracle() public {
+  function test_raw_requireMinAndOracle() public {
     bytes memory data = _raw(address(lisUSD), address(lista), 100 ether, 200 ether, receiver);
     vm.startPrank(bot);
     vm.expectRevert("zero min out");
     autoBuyback.buyback(address(router), address(lisUSD), address(lista), 100 ether, 0, data);
-    vm.expectRevert("route not allowed");
-    autoBuyback.buyback(address(router), address(lisUSD), address(lista), 100 ether, 1, hex"deadbeef");
     vm.expectRevert("price oracle not set");
     autoBuyback.buyback(address(router), address(router), address(lisUSD), address(lista), 100 ether, 1, data);
     vm.stopPrank();

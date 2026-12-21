@@ -43,7 +43,6 @@ contract ListaAutoBuyback is Initializable, AccessControlUpgradeable {
     event Paused(address account);
     event Unpaused(address account);
     event PriceGuardChanged(address indexed oracle, uint256 maxSlippageBps);
-    event SwapRouteChanged(address indexed router, address indexed spender, bytes4 indexed selector, bool allowed);
     event ListaTokenSet(address indexed token);
 
     bytes32 public constant BOT = keccak256("BOT");
@@ -81,8 +80,6 @@ contract ListaAutoBuyback is Initializable, AccessControlUpgradeable {
     address public oracle;
     // tolerated shortfall of a swap's output against the oracle fair value, in bps
     uint256 public maxSlippageBps;
-    // Raw swap calldata is allowed only for an explicitly approved router/spender/selector.
-    mapping(address => mapping(address => mapping(bytes4 => bool))) public swapRoutes;
     address public listaToken;
 
     modifier whenNotPaused() {
@@ -232,7 +229,6 @@ contract ListaAutoBuyback is Initializable, AccessControlUpgradeable {
         require(_amountIn > 0, "zero amount in");
         require(_amountOutMin > 0, "zero min out");
         require(_tokenIn != _tokenOut, "same token");
-        require(_swapData.length >= 4 && swapRoutes[_router][_spender][bytes4(_swapData[:4])], "route not allowed");
 
         (uint256 actualAmountIn, uint256 actualAmountOut) =
             _swapAndMeasure(_router, _spender, _tokenIn, _tokenOut, _amountIn, _swapData);
@@ -315,19 +311,6 @@ contract ListaAutoBuyback is Initializable, AccessControlUpgradeable {
         oracle = _oracle;
         maxSlippageBps = _maxSlippageBps;
         emit PriceGuardChanged(_oracle, _maxSlippageBps);
-    }
-
-    /// @dev Set the permission for a router, spender and function selector.
-    function setSwapRoute(address router, address spender, bytes4 selector, bool allowed)
-        external
-        onlyRole(DEFAULT_ADMIN_ROLE)
-    {
-        if (allowed) {
-            require(routerWhitelist[router] && routerWhitelist[spender], "route not whitelisted");
-            require(selector != bytes4(0), "invalid selector");
-        }
-        swapRoutes[router][spender][selector] = allowed;
-        emit SwapRouteChanged(router, spender, selector, allowed);
     }
 
     /// @dev Revoke BOT without changing its role admin.
