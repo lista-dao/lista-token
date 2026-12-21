@@ -31,7 +31,14 @@ contract ListaAutoBuyBackTest is Test {
     function setUp() public {
         mainnet = vm.createSelectFork("https://bsc-dataseed.binance.org");
 
-        ListaAutoBuyback autoPaybackImpl = new ListaAutoBuyback(lista);
+        listaAutoBuyBack = _deploy(lista);
+
+        assertEq(defaultReceiver, listaAutoBuyBack.defaultReceiver());
+    }
+
+    // listaToken is immutable, so each output token needs its own implementation and proxy
+    function _deploy(address outputToken) private returns (ListaAutoBuyback) {
+        ListaAutoBuyback autoPaybackImpl = new ListaAutoBuyback(outputToken);
         TransparentUpgradeableProxy listaAutoBuyBackProxy = new TransparentUpgradeableProxy(
             address(autoPaybackImpl),
             proxyAdminOwner,
@@ -40,9 +47,7 @@ contract ListaAutoBuyBackTest is Test {
                 admin, bot, defaultReceiver, oneInchRouter
             )
         );
-        listaAutoBuyBack = ListaAutoBuyback(payable(address(listaAutoBuyBackProxy)));
-
-        assertEq(defaultReceiver, listaAutoBuyBack.defaultReceiver());
+        return ListaAutoBuyback(payable(address(listaAutoBuyBackProxy)));
     }
 
     function test_autoBuyBack_setUp() public {
@@ -190,17 +195,11 @@ contract ListaAutoBuyBackTest is Test {
     function _configurePancakeRoute() private {
         listaAutoBuyBack.setRouterWhitelist(pancakeRouter, true);
         listaAutoBuyBack.setTokenWhitelist(USDT, true);
-        // listaToken is immutable: point the proxy at an implementation built with USDT
-        address usdtImpl = address(new ListaAutoBuyback(USDT));
-        vm.store(
-            address(listaAutoBuyBack),
-            0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a32155f7c3c7c8,
-            bytes32(uint256(uint160(usdtImpl)))
-        );
         listaAutoBuyBack.setPriceGuard(0xf3afD82A4071f272F403dC176916141f44E6c750, 300);
     }
 
     function test_swapPancakeRouterERC20() public {
+        listaAutoBuyBack = _deploy(USDT);
         deal(lisUSD, address(listaAutoBuyBack), 1 ether);
         vm.startPrank(admin);
         _configurePancakeRoute();
@@ -221,6 +220,7 @@ contract ListaAutoBuyBackTest is Test {
     }
 
     function test_swapPancakeRouterNative() public {
+        listaAutoBuyBack = _deploy(USDT);
         vm.deal(address(listaAutoBuyBack), 1 ether);
         vm.startPrank(admin);
         _configurePancakeRoute();
