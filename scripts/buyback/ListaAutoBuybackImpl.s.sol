@@ -13,7 +13,7 @@ contract ListaAutoBuybackImplScript is Script {
     uint256 deployerPrivateKey = vm.envUint("DEPLOYER_PRIVATE_KEY");
 
     vm.startBroadcast(deployerPrivateKey);
-    ListaAutoBuyback buyback = new ListaAutoBuyback();
+    ListaAutoBuyback buyback = new ListaAutoBuyback(vm.envAddress("LISTA_TOKEN"));
     vm.stopBroadcast();
     console.log("Buyback implementation address: %s", address(buyback));
   }

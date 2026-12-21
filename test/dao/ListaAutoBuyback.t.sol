@@ -31,7 +31,7 @@ contract ListaAutoBuyBackTest is Test {
     function setUp() public {
         mainnet = vm.createSelectFork("https://bsc-dataseed.binance.org");
 
-        ListaAutoBuyback autoPaybackImpl = new ListaAutoBuyback();
+        ListaAutoBuyback autoPaybackImpl = new ListaAutoBuyback(lista);
         TransparentUpgradeableProxy listaAutoBuyBackProxy = new TransparentUpgradeableProxy(
             address(autoPaybackImpl),
             proxyAdminOwner,
@@ -97,7 +97,6 @@ contract ListaAutoBuyBackTest is Test {
         listaAutoBuyBack.changeDefaultReceiver(address(0x1A11AA));
         listaAutoBuyBack.setTokenWhitelist(lisUSD, true);
         listaAutoBuyBack.setTokenWhitelist(lista, true);
-        listaAutoBuyBack.setListaToken(lista);
         vm.stopPrank();
 
         assertEq(address(0x1A11AA), listaAutoBuyBack.defaultReceiver());
@@ -114,7 +113,6 @@ contract ListaAutoBuyBackTest is Test {
         vm.startPrank(admin);
         listaAutoBuyBack.setTokenWhitelist(lisUSD, true);
         listaAutoBuyBack.setTokenWhitelist(lista, true);
-        listaAutoBuyBack.setListaToken(lista);
         vm.stopPrank();
 
         bytes memory data = hex"07ed2379000000000000000000000000e37e799d5077682fa0a244d46e5649f71457bd090000000000000000000000000782b6d8c4551b9760e74c0545a9bcd90bdc41e5000000000000000000000000fceb31a79f71ac9cbdcf853519c1b12d379edc46000000000000000000000000e37e799d5077682fa0a244d46e5649f71457bd0900000000000000000000000078ab74c7ec3592b5298cb912f31bd8fb80a57dc0000000000000000000000000000000000000000000000000016345785d8a000000000000000000000000000000000000000000000000000003f06640a9221e160000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000012000000000000000000000000000000000000000000000000000000000000001c30000000000000000000000000000000000000000000000000001a500017700a007e5c0d20000000000000000000000000000000000000000000000000001530000f051200520451b19ad0bb00ed35ef391086a692cfc74b20782b6d8c4551b9760e74c0545a9bcd90bdc41e500449908fc8b0000000000000000000000000782b6d8c4551b9760e74c0545a9bcd90bdc41e500000000000000000000000055d398326f99059ff775485246999027b319795500000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001000000000000000000000000e37e799d5077682fa0a244d46e5649f71457bd090000000000000000000000000000000000000000000000000000000066d57bb802a000000000000000000000000000000000000000000000000003f06640a9221e16ee63c1e5812c533e2c2b4fd1172b5a0a0178805be1526a15a755d398326f99059ff775485246999027b3197955111111125421ca6dc452d289314280a0f8842a650020d6bdbf78fceb31a79f71ac9cbdcf853519c1b12d379edc46111111125421ca6dc452d289314280a0f8842a65000000000000000000000000000000000000000000000000000000000098dd6ed1";
@@ -192,7 +190,13 @@ contract ListaAutoBuyBackTest is Test {
     function _configurePancakeRoute() private {
         listaAutoBuyBack.setRouterWhitelist(pancakeRouter, true);
         listaAutoBuyBack.setTokenWhitelist(USDT, true);
-        listaAutoBuyBack.setListaToken(USDT);
+        // listaToken is immutable: point the proxy at an implementation built with USDT
+        address usdtImpl = address(new ListaAutoBuyback(USDT));
+        vm.store(
+            address(listaAutoBuyBack),
+            0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a32155f7c3c7c8,
+            bytes32(uint256(uint160(usdtImpl)))
+        );
         listaAutoBuyBack.setPriceGuard(0xf3afD82A4071f272F403dC176916141f44E6c750, 300);
     }
 

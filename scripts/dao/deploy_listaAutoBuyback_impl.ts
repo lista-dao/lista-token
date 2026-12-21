@@ -2,7 +2,9 @@ import { deployDirect } from "../tasks";
 import hre from "hardhat";
 
 async function main() {
-  await deployDirect(hre, "ListaAutoBuyback");
+  const listaToken = process.env.LISTA_TOKEN;
+  if (!listaToken) throw new Error("LISTA_TOKEN is not set");
+  await deployDirect(hre, "ListaAutoBuyback", listaToken);
 }
 
 main()

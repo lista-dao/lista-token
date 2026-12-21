@@ -457,12 +457,10 @@ contract ListaAutoBuybackGuardTest is GuardBase {
     _deployCommon();
 
     _deployAutoBuyback();
-    vm.prank(admin);
-    autoBuyback.setListaToken(address(lista));
   }
 
   function _deployAutoBuyback() private {
-    ListaAutoBuyback impl = new ListaAutoBuyback();
+    ListaAutoBuyback impl = new ListaAutoBuyback(address(lista));
     autoBuyback = ListaAutoBuyback(
       payable(
         address(
@@ -620,19 +618,39 @@ contract ListaAutoBuybackGuardTest is GuardBase {
     assertEq(lista.balanceOf(receiver), 194 ether);
   }
 
-  function test_unboundOutputAndConfigPermissions() public {
-    _deployAutoBuyback();
-    _enableGuard(300);
-    bytes memory data = _raw(address(lisUSD), address(lista), 100 ether, 200 ether, receiver);
-    vm.startPrank(bot);
-    vm.expectRevert("Invalid swap output token");
-    autoBuyback.buyback(address(router), address(lisUSD), address(lista), 100 ether, 1, data);
-    vm.expectRevert();
-    autoBuyback.setListaToken(address(lista));
-    vm.stopPrank();
-    vm.prank(admin);
+  function test_listaTokenFixedAtConstruction() public {
+    assertEq(autoBuyback.listaToken(), address(lista));
     vm.expectRevert("invalid LISTA");
-    autoBuyback.setListaToken(address(usdt6));
+    new ListaAutoBuyback(makeAddr("notAContract"));
+  }
+
+  function test_reinitializeV2_setsRolesAndPriceGuard_once() public {
+    address newManager = makeAddr("newManager");
+    address newPauser = makeAddr("newPauser");
+    bytes32 botRole = autoBuyback.BOT();
+    bytes32 managerRole = autoBuyback.MANAGER();
+    bytes32 pauserRole = autoBuyback.PAUSER();
+
+    vm.prank(manager);
+    vm.expectRevert();
+    autoBuyback.reinitializeV2(newManager, newPauser, address(oracle), 300);
+
+    vm.startPrank(admin);
+    vm.expectRevert("manager is the zero address");
+    autoBuyback.reinitializeV2(address(0), newPauser, address(oracle), 300);
+    vm.expectRevert("Slippage too high");
+    autoBuyback.reinitializeV2(newManager, newPauser, address(oracle), 2_001);
+
+    autoBuyback.reinitializeV2(newManager, newPauser, address(oracle), 300);
+    assertEq(autoBuyback.getRoleAdmin(botRole), managerRole);
+    assertTrue(autoBuyback.hasRole(managerRole, newManager));
+    assertTrue(autoBuyback.hasRole(pauserRole, newPauser));
+    assertEq(autoBuyback.oracle(), address(oracle));
+    assertEq(autoBuyback.maxSlippageBps(), 300);
+
+    vm.expectRevert("Initializable: contract is already initialized");
+    autoBuyback.reinitializeV2(newManager, newPauser, address(oracle), 300);
+    vm.stopPrank();
   }
 
   function test_sameTokenAndZeroOneInchMinRejected() public {
@@ -648,9 +666,6 @@ contract ListaAutoBuybackGuardTest is GuardBase {
 
   function test_onlyListaOutput_evenForWhitelistedTokens() public {
     _enableGuard(300);
-    vm.prank(admin);
-    vm.expectRevert("LISTA already set");
-    autoBuyback.setListaToken(address(lisUSD));
     bytes memory data = _raw(address(lisUSD), address(unpriced), 100 ether, 1, receiver);
     bytes memory oneInch = _oneInch(address(lisUSD), address(unpriced), receiver, 100 ether, 1);
     vm.startPrank(bot);

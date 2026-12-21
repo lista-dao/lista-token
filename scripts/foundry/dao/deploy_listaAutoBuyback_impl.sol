@@ -12,7 +12,7 @@ contract ListaAutoBuybackDeploy is Script {
         vm.startBroadcast(deployerPrivateKey);
 
         // Deploy implementation
-        ListaAutoBuyback impl = new ListaAutoBuyback();
+        ListaAutoBuyback impl = new ListaAutoBuyback(vm.envAddress("LISTA_TOKEN"));
         console.log("Implementation: ", address(impl));
 
         vm.stopBroadcast();
