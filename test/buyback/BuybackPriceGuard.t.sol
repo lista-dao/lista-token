@@ -418,18 +418,40 @@ contract BuybackPriceGuardTest is GuardBase {
     vm.stopPrank();
   }
 
-  function test_managerCanRevokeButCannotGrantBot() public {
+  function test_managerAdministersBotRole() public {
     bytes32 botRole = buyback.BOT();
+    // initialize() makes MANAGER the admin of BOT
+    assertEq(buyback.getRoleAdmin(botRole), buyback.MANAGER());
+
     vm.prank(bot);
     vm.expectRevert();
     buyback.revokeBot(bot);
+
+    // DEFAULT_ADMIN_ROLE alone can no longer grant BOT
+    vm.prank(admin);
+    vm.expectRevert();
+    buyback.grantRole(botRole, otherAccount);
+
     vm.startPrank(manager);
     buyback.revokeBot(bot);
-    vm.expectRevert();
-    buyback.grantRole(botRole, bot);
-    vm.stopPrank();
     assertFalse(buyback.hasRole(botRole, bot));
-    assertEq(buyback.getRoleAdmin(botRole), buyback.DEFAULT_ADMIN_ROLE());
+    buyback.grantRole(botRole, otherAccount);
+    assertTrue(buyback.hasRole(botRole, otherAccount));
+    buyback.revokeRole(botRole, otherAccount);
+    assertFalse(buyback.hasRole(botRole, otherAccount));
+    vm.stopPrank();
+  }
+
+  function test_setBotRoleAdmin_onlyAdmin() public {
+    bytes32 botRole = buyback.BOT();
+    vm.prank(manager);
+    vm.expectRevert();
+    buyback.setBotRoleAdmin();
+
+    // migration entry point for proxies initialized before the role admin was set
+    vm.prank(admin);
+    buyback.setBotRoleAdmin();
+    assertEq(buyback.getRoleAdmin(botRole), buyback.MANAGER());
   }
 
   function test_pause_blocksWithdraw_butNotEmergencyRecovery() public {
@@ -504,10 +526,11 @@ contract ListaAutoBuybackGuardTest is GuardBase {
 
   function test_routerCallbackCannotWithdrawDuringSwap() public {
     _enableGuard(300);
-    vm.startPrank(admin);
-    autoBuyback.grantRole(autoBuyback.BOT(), address(router));
+    bytes32 botRole = autoBuyback.BOT();
+    vm.prank(manager);
+    autoBuyback.grantRole(botRole, address(router));
+    vm.prank(admin);
     autoBuyback.setSwapRoute(address(router), address(router), GuardRouter.swapWithCallback.selector, true);
-    vm.stopPrank();
     bytes memory data = abi.encodeCall(GuardRouter.swapWithCallback, (lisUSD, lista, receiver));
     vm.prank(bot);
     autoBuyback.buyback(address(router), address(lisUSD), address(lista), 100 ether, 1, data);
@@ -558,15 +581,36 @@ contract ListaAutoBuybackGuardTest is GuardBase {
     assertEq(lista.balanceOf(receiver), 200 ether);
   }
 
-  function test_managerCanRevokeButCannotGrantBot() public {
+  function test_managerAdministersBotRole() public {
     bytes32 botRole = autoBuyback.BOT();
+    // initialize() makes MANAGER the admin of BOT
+    assertEq(autoBuyback.getRoleAdmin(botRole), autoBuyback.MANAGER());
+
+    // DEFAULT_ADMIN_ROLE alone can no longer grant BOT
+    vm.prank(admin);
+    vm.expectRevert();
+    autoBuyback.grantRole(botRole, otherAccount);
+
     vm.startPrank(manager);
     autoBuyback.revokeBot(bot);
-    vm.expectRevert();
-    autoBuyback.grantRole(botRole, bot);
-    vm.stopPrank();
     assertFalse(autoBuyback.hasRole(botRole, bot));
-    assertEq(autoBuyback.getRoleAdmin(botRole), autoBuyback.DEFAULT_ADMIN_ROLE());
+    autoBuyback.grantRole(botRole, otherAccount);
+    assertTrue(autoBuyback.hasRole(botRole, otherAccount));
+    autoBuyback.revokeRole(botRole, otherAccount);
+    assertFalse(autoBuyback.hasRole(botRole, otherAccount));
+    vm.stopPrank();
+  }
+
+  function test_setBotRoleAdmin_onlyAdmin() public {
+    bytes32 botRole = autoBuyback.BOT();
+    vm.prank(manager);
+    vm.expectRevert();
+    autoBuyback.setBotRoleAdmin();
+
+    // migration entry point for proxies initialized before the role admin was set
+    vm.prank(admin);
+    autoBuyback.setBotRoleAdmin();
+    assertEq(autoBuyback.getRoleAdmin(botRole), autoBuyback.MANAGER());
   }
 
   // Output and route checks

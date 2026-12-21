@@ -125,6 +125,7 @@ contract Buyback is
     _grantRole(MANAGER, _manager);
     _grantRole(PAUSER, _pauser);
     _grantRole(BOT, _bot);
+    _setRoleAdmin(BOT, MANAGER);
 
     routerWhitelist[_1InchRouter] = true;
     tokenOut = _tokenOut;
@@ -332,6 +333,11 @@ contract Buyback is
   /// @dev Revoke BOT without changing its role admin.
   function revokeBot(address account) external onlyRole(MANAGER) {
     _revokeRole(BOT, account);
+  }
+
+  /// @dev One-off migration for deployed proxies: make MANAGER the admin of the BOT role.
+  function setBotRoleAdmin() external onlyRole(DEFAULT_ADMIN_ROLE) {
+    _setRoleAdmin(BOT, MANAGER);
   }
 
   /**

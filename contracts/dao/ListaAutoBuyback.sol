@@ -117,6 +117,7 @@ contract ListaAutoBuyback is Initializable, AccessControlUpgradeable {
         __AccessControl_init();
         _setupRole(DEFAULT_ADMIN_ROLE, _admin);
         _setupRole(BOT, _bot);
+        _setRoleAdmin(BOT, MANAGER);
 
         defaultReceiver = _initReceiver;
         routerWhitelist[_initRouter] = true;
@@ -332,6 +333,11 @@ contract ListaAutoBuyback is Initializable, AccessControlUpgradeable {
     /// @dev Revoke BOT without changing its role admin.
     function revokeBot(address account) external onlyRole(MANAGER) {
         _revokeRole(BOT, account);
+    }
+
+    /// @dev One-off migration for deployed proxies: make MANAGER the admin of the BOT role.
+    function setBotRoleAdmin() external onlyRole(DEFAULT_ADMIN_ROLE) {
+        _setRoleAdmin(BOT, MANAGER);
     }
 
     /// @dev One-time output binding for new and upgraded proxies. The token must also stay whitelisted.
