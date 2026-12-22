@@ -194,7 +194,7 @@ contract BuybackPriceGuardTest is GuardBase {
   function _enableGuard(uint256 _slippageBps) internal {
     vm.startPrank(manager);
     buyback.setPriceGuard(address(oracle), _slippageBps);
-    buyback.setMaxDailyLossUsd(100_000e8);
+    buyback.setMaxDailyLossUsd(10_000e8);
     vm.stopPrank();
   }
 
@@ -429,12 +429,23 @@ contract BuybackPriceGuardTest is GuardBase {
 
     vm.startPrank(manager);
     vm.expectRevert("Invalid daily loss cap");
-    buyback.setMaxDailyLossUsd(1e8 - 1);
-    vm.expectRevert("Invalid daily loss cap");
-    buyback.setMaxDailyLossUsd(100_000e8 + 1);
-    buyback.setMaxDailyLossUsd(1000e8);
+    buyback.setMaxDailyLossUsd(10_000e8 + 1);
+    buyback.setMaxDailyLossUsd(10_000e8);
+    assertEq(buyback.maxDailyLossUsd(), 10_000e8);
+
+    // zero tolerates no loss: a swap below oracle value reverts, one at oracle value passes
+    buyback.setPriceGuard(address(oracle), 300);
+    buyback.setMaxDailyLossUsd(0);
     vm.stopPrank();
-    assertEq(buyback.maxDailyLossUsd(), 1000e8);
+
+    vm.startPrank(bot);
+    bytes memory lossy = _raw(address(lisUSD), address(usdt6), 1000 ether, 990e6, receiver);
+    vm.expectRevert("daily loss exceeded");
+    buyback.buyback(address(router), address(lisUSD), address(usdt6), 1000 ether, 1, lossy);
+    bytes memory fair = _raw(address(lisUSD), address(usdt6), 1000 ether, 1000e6, receiver);
+    buyback.buyback(address(router), address(lisUSD), address(usdt6), 1000 ether, 1, fair);
+    vm.stopPrank();
+    assertEq(buyback.dailyLossAccum(), 0);
   }
 
   // Configuration
@@ -560,7 +571,7 @@ contract ListaAutoBuybackGuardTest is GuardBase {
   function _enableGuard(uint256 _slippageBps) internal {
     vm.startPrank(admin);
     autoBuyback.setPriceGuard(address(oracle), _slippageBps);
-    autoBuyback.setMaxDailyLossUsd(100_000e8);
+    autoBuyback.setMaxDailyLossUsd(10_000e8);
     vm.stopPrank();
   }
 

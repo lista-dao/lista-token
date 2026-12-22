@@ -37,9 +37,8 @@ contract Buyback is
 
   // upper bound of maxSlippageBps (20%)
   uint256 public constant MAX_SLIPPAGE_BPS_CEILING = 2_000;
-  // bounds of maxDailyLossUsd, 8-decimal USD
-  uint256 public constant MIN_DAILY_LOSS_USD = 1e8; // $1
-  uint256 public constant MAX_DAILY_LOSS_USD = 100_000e8; // $100k
+  // upper bound of maxDailyLossUsd, 8-decimal USD
+  uint256 public constant MAX_DAILY_LOSS_USD = 10_000e8; // $10k
 
   /* ============ State Variables ============ */
   // swap router whitelist
@@ -345,13 +344,13 @@ contract Buyback is
     }
   }
 
-  /// @dev set the per-UTC-day cumulative loss cap, 8-decimal USD
+  /// @dev set the per-UTC-day cumulative loss cap, 8-decimal USD; zero tolerates no loss
   function setMaxDailyLossUsd(uint256 _usd8) external onlyRole(MANAGER) {
     _setMaxDailyLossUsd(_usd8);
   }
 
   function _setMaxDailyLossUsd(uint256 _usd8) private {
-    require(_usd8 >= MIN_DAILY_LOSS_USD && _usd8 <= MAX_DAILY_LOSS_USD, "Invalid daily loss cap");
+    require(_usd8 <= MAX_DAILY_LOSS_USD, "Invalid daily loss cap");
     maxDailyLossUsd = _usd8;
     emit MaxDailyLossUsdChanged(_usd8);
   }
