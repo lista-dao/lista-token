@@ -129,6 +129,20 @@ contract Buyback is
     receiver = _receiver;
   }
 
+  /**
+   * @dev Configure the state added in this release on an already-initialized proxy. Meant to be
+   *      the call data of upgradeToAndCall so the upgrade and its configuration are atomic.
+   * @param _oracle - Address of the price oracle
+   * @param _maxSlippageBps - Tolerated shortfall against the oracle fair value, in bps
+   */
+  function reinitializeV2(
+    address _oracle,
+    uint256 _maxSlippageBps
+  ) external onlyRole(DEFAULT_ADMIN_ROLE) reinitializer(2) {
+    _setRoleAdmin(BOT, MANAGER);
+    _setPriceGuard(_oracle, _maxSlippageBps);
+  }
+
   // /* ============ External Functions ============ */
 
   /**
@@ -308,6 +322,10 @@ contract Buyback is
    * @param _maxSlippageBps - Tolerated shortfall against the oracle fair value, in bps
    */
   function setPriceGuard(address _oracle, uint256 _maxSlippageBps) external onlyRole(MANAGER) {
+    _setPriceGuard(_oracle, _maxSlippageBps);
+  }
+
+  function _setPriceGuard(address _oracle, uint256 _maxSlippageBps) private {
     require(_oracle != address(0), "Invalid price oracle");
     require(_maxSlippageBps <= MAX_SLIPPAGE_BPS_CEILING, "Slippage too high");
 
@@ -319,11 +337,6 @@ contract Buyback is
   /// @dev Revoke BOT without changing its role admin.
   function revokeBot(address account) external onlyRole(MANAGER) {
     _revokeRole(BOT, account);
-  }
-
-  /// @dev One-off migration for deployed proxies: make MANAGER the admin of the BOT role.
-  function setBotRoleAdmin() external onlyRole(DEFAULT_ADMIN_ROLE) {
-    _setRoleAdmin(BOT, MANAGER);
   }
 
   /**

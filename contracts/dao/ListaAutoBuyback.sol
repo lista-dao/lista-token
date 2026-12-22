@@ -45,7 +45,6 @@ contract ListaAutoBuyback is Initializable, AccessControlUpgradeable {
     event PriceGuardChanged(address indexed oracle, uint256 maxSlippageBps);
 
     bytes32 public constant BOT = keccak256("BOT");
-    bytes32 public constant MANAGER = keccak256("MANAGER");
     bytes32 public constant PAUSER = keccak256("PAUSER");
 
     // upper bound of maxSlippageBps (20%)
@@ -119,32 +118,9 @@ contract ListaAutoBuyback is Initializable, AccessControlUpgradeable {
         __AccessControl_init();
         _setupRole(DEFAULT_ADMIN_ROLE, _admin);
         _setupRole(BOT, _bot);
-        _setRoleAdmin(BOT, MANAGER);
 
         defaultReceiver = _initReceiver;
         routerWhitelist[_initRouter] = true;
-    }
-
-    /**
-     * @dev Configure the state added after the first release. Call once after upgrading an existing
-     *      proxy, or right after initialize() on a new one.
-     * @param _manager account granted MANAGER (unpause, BOT administration)
-     * @param _pauser account granted PAUSER
-     * @param _oracle price oracle address
-     * @param _maxSlippageBps tolerated shortfall against the oracle fair value, in bps
-     */
-    function reinitializeV2(address _manager, address _pauser, address _oracle, uint256 _maxSlippageBps)
-        external
-        onlyRole(DEFAULT_ADMIN_ROLE)
-        reinitializer(2)
-    {
-        require(_manager != address(0), "manager is the zero address");
-        require(_pauser != address(0), "pauser is the zero address");
-
-        _setRoleAdmin(BOT, MANAGER);
-        _grantRole(MANAGER, _manager);
-        _grantRole(PAUSER, _pauser);
-        _setPriceGuard(_oracle, _maxSlippageBps);
     }
 
     /**
@@ -332,26 +308,12 @@ contract ListaAutoBuyback is Initializable, AccessControlUpgradeable {
         external
         onlyRole(DEFAULT_ADMIN_ROLE)
     {
-        _setPriceGuard(_oracle, _maxSlippageBps);
-    }
-
-    function _setPriceGuard(address _oracle, uint256 _maxSlippageBps) private {
         require(_oracle != address(0), "Invalid price oracle");
         require(_maxSlippageBps <= MAX_SLIPPAGE_BPS_CEILING, "Slippage too high");
 
         oracle = _oracle;
         maxSlippageBps = _maxSlippageBps;
         emit PriceGuardChanged(_oracle, _maxSlippageBps);
-    }
-
-    /// @dev Revoke BOT without changing its role admin.
-    function revokeBot(address account) external onlyRole(MANAGER) {
-        _revokeRole(BOT, account);
-    }
-
-    /// @dev One-off migration for deployed proxies: make MANAGER the admin of the BOT role.
-    function setBotRoleAdmin() external onlyRole(DEFAULT_ADMIN_ROLE) {
-        _setRoleAdmin(BOT, MANAGER);
     }
 
     /// @dev pause buybacks
@@ -362,7 +324,7 @@ contract ListaAutoBuyback is Initializable, AccessControlUpgradeable {
     }
 
     /// @dev resume buybacks
-    function unpause() external onlyRole(MANAGER) {
+    function unpause() external onlyRole(DEFAULT_ADMIN_ROLE) {
         require(paused, "Pausable: not paused");
         paused = false;
         emit Unpaused(msg.sender);

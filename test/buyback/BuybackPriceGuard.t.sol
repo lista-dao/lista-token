@@ -417,16 +417,26 @@ contract BuybackPriceGuardTest is GuardBase {
     vm.stopPrank();
   }
 
-  function test_setBotRoleAdmin_onlyAdmin() public {
+  function test_reinitializeV2_setsBotAdminAndPriceGuard_once() public {
     bytes32 botRole = buyback.BOT();
     vm.prank(manager);
     vm.expectRevert();
-    buyback.setBotRoleAdmin();
+    buyback.reinitializeV2(address(oracle), 300);
 
-    // migration entry point for proxies initialized before the role admin was set
-    vm.prank(admin);
-    buyback.setBotRoleAdmin();
+    vm.startPrank(admin);
+    vm.expectRevert("Invalid price oracle");
+    buyback.reinitializeV2(address(0), 300);
+    vm.expectRevert("Slippage too high");
+    buyback.reinitializeV2(address(oracle), 2_001);
+
+    buyback.reinitializeV2(address(oracle), 300);
     assertEq(buyback.getRoleAdmin(botRole), buyback.MANAGER());
+    assertEq(buyback.oracle(), address(oracle));
+    assertEq(buyback.maxSlippageBps(), 300);
+
+    vm.expectRevert("Initializable: contract is already initialized");
+    buyback.reinitializeV2(address(oracle), 300);
+    vm.stopPrank();
   }
 
   function test_pause_blocksWithdraw_butNotEmergencyRecovery() public {
@@ -477,7 +487,6 @@ contract ListaAutoBuybackGuardTest is GuardBase {
     autoBuyback.setTokenWhitelist(address(lisUSD), true);
     autoBuyback.setTokenWhitelist(address(lista), true);
     autoBuyback.setTokenWhitelist(address(unpriced), true);
-    autoBuyback.grantRole(autoBuyback.MANAGER(), manager);
     autoBuyback.grantRole(autoBuyback.PAUSER(), pauser);
     vm.stopPrank();
 
@@ -499,7 +508,7 @@ contract ListaAutoBuybackGuardTest is GuardBase {
   function test_routerCallbackCannotWithdrawDuringSwap() public {
     _enableGuard(300);
     bytes32 botRole = autoBuyback.BOT();
-    vm.prank(manager);
+    vm.prank(admin);
     autoBuyback.grantRole(botRole, address(router));
     bytes memory data = abi.encodeCall(GuardRouter.swapWithCallback, (lisUSD, lista, receiver));
     vm.prank(bot);
@@ -542,7 +551,7 @@ contract ListaAutoBuybackGuardTest is GuardBase {
     vm.expectRevert();
     autoBuyback.unpause();
 
-    vm.prank(manager);
+    vm.prank(admin);
     autoBuyback.unpause();
     assertFalse(autoBuyback.paused());
 
@@ -551,36 +560,20 @@ contract ListaAutoBuybackGuardTest is GuardBase {
     assertEq(lista.balanceOf(receiver), 200 ether);
   }
 
-  function test_managerAdministersBotRole() public {
+  function test_adminAdministersBotRole() public {
     bytes32 botRole = autoBuyback.BOT();
-    // initialize() makes MANAGER the admin of BOT
-    assertEq(autoBuyback.getRoleAdmin(botRole), autoBuyback.MANAGER());
+    assertEq(autoBuyback.getRoleAdmin(botRole), autoBuyback.DEFAULT_ADMIN_ROLE());
 
-    // DEFAULT_ADMIN_ROLE alone can no longer grant BOT
-    vm.prank(admin);
+    vm.prank(manager);
     vm.expectRevert();
-    autoBuyback.grantRole(botRole, otherAccount);
+    autoBuyback.revokeRole(botRole, bot);
 
-    vm.startPrank(manager);
-    autoBuyback.revokeBot(bot);
+    vm.startPrank(admin);
+    autoBuyback.revokeRole(botRole, bot);
     assertFalse(autoBuyback.hasRole(botRole, bot));
     autoBuyback.grantRole(botRole, otherAccount);
     assertTrue(autoBuyback.hasRole(botRole, otherAccount));
-    autoBuyback.revokeRole(botRole, otherAccount);
-    assertFalse(autoBuyback.hasRole(botRole, otherAccount));
     vm.stopPrank();
-  }
-
-  function test_setBotRoleAdmin_onlyAdmin() public {
-    bytes32 botRole = autoBuyback.BOT();
-    vm.prank(manager);
-    vm.expectRevert();
-    autoBuyback.setBotRoleAdmin();
-
-    // migration entry point for proxies initialized before the role admin was set
-    vm.prank(admin);
-    autoBuyback.setBotRoleAdmin();
-    assertEq(autoBuyback.getRoleAdmin(botRole), autoBuyback.MANAGER());
   }
 
   // Output and route checks
@@ -622,35 +615,6 @@ contract ListaAutoBuybackGuardTest is GuardBase {
     assertEq(autoBuyback.listaToken(), address(lista));
     vm.expectRevert("invalid LISTA");
     new ListaAutoBuyback(makeAddr("notAContract"));
-  }
-
-  function test_reinitializeV2_setsRolesAndPriceGuard_once() public {
-    address newManager = makeAddr("newManager");
-    address newPauser = makeAddr("newPauser");
-    bytes32 botRole = autoBuyback.BOT();
-    bytes32 managerRole = autoBuyback.MANAGER();
-    bytes32 pauserRole = autoBuyback.PAUSER();
-
-    vm.prank(manager);
-    vm.expectRevert();
-    autoBuyback.reinitializeV2(newManager, newPauser, address(oracle), 300);
-
-    vm.startPrank(admin);
-    vm.expectRevert("manager is the zero address");
-    autoBuyback.reinitializeV2(address(0), newPauser, address(oracle), 300);
-    vm.expectRevert("Slippage too high");
-    autoBuyback.reinitializeV2(newManager, newPauser, address(oracle), 2_001);
-
-    autoBuyback.reinitializeV2(newManager, newPauser, address(oracle), 300);
-    assertEq(autoBuyback.getRoleAdmin(botRole), managerRole);
-    assertTrue(autoBuyback.hasRole(managerRole, newManager));
-    assertTrue(autoBuyback.hasRole(pauserRole, newPauser));
-    assertEq(autoBuyback.oracle(), address(oracle));
-    assertEq(autoBuyback.maxSlippageBps(), 300);
-
-    vm.expectRevert("Initializable: contract is already initialized");
-    autoBuyback.reinitializeV2(newManager, newPauser, address(oracle), 300);
-    vm.stopPrank();
   }
 
   function test_sameTokenAndZeroOneInchMinRejected() public {
