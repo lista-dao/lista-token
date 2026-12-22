@@ -43,12 +43,18 @@ contract ListaAutoBuyback is Initializable, AccessControlUpgradeable {
     event Paused(address account);
     event Unpaused(address account);
     event PriceGuardChanged(address indexed oracle, uint256 maxSlippageBps);
+    event MaxDailyLossUsdChanged(uint256 usd8);
+    event DailyLossAccrued(uint256 indexed day, uint256 loss, uint256 accum);
+    event DailyLossReset(uint256 indexed day);
 
     bytes32 public constant BOT = keccak256("BOT");
     bytes32 public constant PAUSER = keccak256("PAUSER");
 
     // upper bound of maxSlippageBps (20%)
     uint256 public constant MAX_SLIPPAGE_BPS_CEILING = 2_000;
+    // bounds of maxDailyLossUsd, 8-decimal USD
+    uint256 public constant MIN_DAILY_LOSS_USD = 1e8; // $1
+    uint256 public constant MAX_DAILY_LOSS_USD = 100_000e8; // $100k
 
     bytes4 public constant SWAP_FUNCTION_SELECTOR = bytes4(keccak256("swap(address,(address,address,address,address,uint256,uint256,uint256),bytes)"));
     address public constant SWAP_NATIVE_TOKEN_ADDRESS = 0xEeeeeEeeeEeEeeEeEeEeeEEEeeeeEeeeeeeeEEeE;
@@ -82,6 +88,12 @@ contract ListaAutoBuyback is Initializable, AccessControlUpgradeable {
     address public oracle;
     // tolerated shortfall of a swap's output against the oracle fair value, in bps
     uint256 public maxSlippageBps;
+    // per-UTC-day cumulative loss cap against oracle value, 8-decimal USD
+    uint256 public maxDailyLossUsd;
+    // UTC day (block.timestamp / 1 days) the accumulator currently tracks
+    uint256 public dailyLossDay;
+    // cumulative loss (8-decimal USD) recorded so far for dailyLossDay
+    uint256 public dailyLossAccum;
 
     modifier whenNotPaused() {
         require(!paused, "Pausable: paused");
@@ -284,19 +296,51 @@ contract ListaAutoBuyback is Initializable, AccessControlUpgradeable {
         }
     }
 
-    /// @dev Check the output against the oracle minimum for the amount spent.
-    function _checkOracleMinOut(
-        address _tokenIn,
-        address _tokenOut,
-        uint256 _amountIn,
-        uint256 _amountOut
-    ) internal view {
+    /// @dev Oracle loss guard on the amounts actually spent and received.
+    ///      (1) per-swap cap: valueOut >= valueIn * (1 - maxSlippageBps);
+    ///      (2) per-UTC-day cumulative loss cap (profit does not offset).
+    ///      Both are skipped if either price lookup reverts.
+    function _checkOracleMinOut(address _tokenIn, address _tokenOut, uint256 _amountIn, uint256 _amountOut) internal {
         require(_amountOut > 0, "zero amount out");
         require(_amountIn > 0, "zero amount in");
+        (uint256 valueIn, uint256 valueOut) = BuybackPriceGuard.values(oracle, _tokenIn, _tokenOut, _amountIn, _amountOut);
+        if (valueIn == 0) return;
+
         require(
-            _amountOut >= BuybackPriceGuard.minAmountOut(oracle, _tokenIn, _tokenOut, _amountIn, maxSlippageBps),
+            valueOut * BuybackPriceGuard.BPS >= valueIn * (BuybackPriceGuard.BPS - maxSlippageBps),
             "below oracle min out"
         );
+
+        uint256 today = block.timestamp / 1 days;
+        if (today != dailyLossDay) {
+            dailyLossDay = today;
+            dailyLossAccum = 0;
+        }
+        if (valueIn > valueOut) {
+            uint256 loss = valueIn - valueOut;
+            uint256 accum = dailyLossAccum + loss;
+            require(accum <= maxDailyLossUsd, "daily loss exceeded");
+            dailyLossAccum = accum;
+            emit DailyLossAccrued(today, loss, accum);
+        }
+    }
+
+    /// @dev set the per-UTC-day cumulative loss cap, 8-decimal USD
+    function setMaxDailyLossUsd(uint256 _usd8) external onlyRole(DEFAULT_ADMIN_ROLE) {
+        _setMaxDailyLossUsd(_usd8);
+    }
+
+    function _setMaxDailyLossUsd(uint256 _usd8) private {
+        require(_usd8 >= MIN_DAILY_LOSS_USD && _usd8 <= MAX_DAILY_LOSS_USD, "Invalid daily loss cap");
+        maxDailyLossUsd = _usd8;
+        emit MaxDailyLossUsdChanged(_usd8);
+    }
+
+    /// @dev clear the daily loss accumulator so a false trip does not block buybacks until the next UTC day
+    function resetDailyLoss() external onlyRole(DEFAULT_ADMIN_ROLE) {
+        dailyLossDay = block.timestamp / 1 days;
+        dailyLossAccum = 0;
+        emit DailyLossReset(dailyLossDay);
     }
 
     /**

@@ -194,6 +194,7 @@ contract ListaAutoBuyBackTest is Test {
         listaAutoBuyBack.setRouterWhitelist(pancakeRouter, true);
         listaAutoBuyBack.setTokenWhitelist(USDT, true);
         listaAutoBuyBack.setPriceGuard(0xf3afD82A4071f272F403dC176916141f44E6c750, 300);
+        listaAutoBuyBack.setMaxDailyLossUsd(100_000e8);
     }
 
     function test_swapPancakeRouterERC20() public {

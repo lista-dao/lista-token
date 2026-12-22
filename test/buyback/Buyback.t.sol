@@ -82,8 +82,10 @@ contract BuybackTest is Test {
   }
 
   function _swap(bytes memory _data) private {
-    vm.prank(manager);
+    vm.startPrank(manager);
     buyback.setPriceGuard(address(this), 300);
+    buyback.setMaxDailyLossUsd(100_000e8);
+    vm.stopPrank();
     (, IBuyback.SwapDescription memory swapDesc, ) = abi.decode(
       sliceBytes(_data, 4, _data.length - 4),
       (address, IBuyback.SwapDescription, bytes)
@@ -350,6 +352,7 @@ contract BuybackTest is Test {
   function test_swapPancakeRouterERC20() public {
     vm.startPrank(manager);
     buyback.setPriceGuard(0xf3afD82A4071f272F403dC176916141f44E6c750, 300);
+    buyback.setMaxDailyLossUsd(100_000e8);
     buyback.setRouterWhitelist(pancakeRouter, true);
     vm.stopPrank();
 
@@ -370,6 +373,7 @@ contract BuybackTest is Test {
     vm.deal(address(buyback), 1 ether);
     vm.startPrank(manager);
     buyback.setPriceGuard(0xf3afD82A4071f272F403dC176916141f44E6c750, 300);
+    buyback.setMaxDailyLossUsd(100_000e8);
     buyback.setRouterWhitelist(pancakeRouter, true);
     vm.stopPrank();
 
