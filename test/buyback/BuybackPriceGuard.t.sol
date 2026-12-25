@@ -148,6 +148,17 @@ abstract contract GuardBase is Test {
     pure
     returns (bytes memory)
   {
+    return _oneInch(_src, _dst, _dstReceiver, _amount, _minReturn, 0);
+  }
+
+  function _oneInch(
+    address _src,
+    address _dst,
+    address _dstReceiver,
+    uint256 _amount,
+    uint256 _minReturn,
+    uint256 _flags
+  ) internal pure returns (bytes memory) {
     IBuyback.SwapDescription memory desc = IBuyback.SwapDescription({
       srcToken: IERC20(_src),
       dstToken: IERC20(_dst),
@@ -155,7 +166,7 @@ abstract contract GuardBase is Test {
       dstReceiver: payable(_dstReceiver),
       amount: _amount,
       minReturnAmount: _minReturn,
-      flags: 0
+      flags: _flags
     });
     return abi.encodeWithSelector(GuardRouter.swap.selector, address(0), desc, bytes(""));
   }
@@ -363,6 +374,19 @@ contract BuybackPriceGuardTest is GuardBase {
     vm.prank(bot);
     vm.expectRevert("below oracle min out");
     buyback.buyback(address(router), data);
+  }
+
+  function test_oneInch_partialFillRejected() public {
+    _enableGuard(300);
+    vm.startPrank(bot);
+    vm.expectRevert("partial fill disabled");
+    buyback.buyback(address(router), _oneInch(address(lisUSD), address(usdt6), receiver, 1000 ether, 970e6, 1));
+    vm.expectRevert("partial fill disabled");
+    buyback.buyback(address(router), _oneInch(address(lisUSD), address(usdt6), receiver, 1000 ether, 970e6, 5));
+    // other flag bits are not restricted
+    buyback.buyback(address(router), _oneInch(address(lisUSD), address(usdt6), receiver, 1000 ether, 970e6, 4));
+    vm.stopPrank();
+    assertEq(usdt6.balanceOf(receiver), 970e6);
   }
 
   function test_oneInch_atOracleFloor_passes() public {
@@ -755,6 +779,20 @@ contract ListaAutoBuybackGuardTest is GuardBase {
     assertEq(lista.balanceOf(receiver), 194 ether);
     assertEq(autoBuyback.dailyBought(_today()), 194 ether);
     assertEq(lisUSD.allowance(address(autoBuyback), address(router)), 0);
+  }
+
+  function test_oneInch_partialFillRejected() public {
+    _enableGuard(300);
+    vm.startPrank(bot);
+    vm.expectRevert("partial fill disabled");
+    autoBuyback.buyback(
+      address(lisUSD), 100 ether, address(router), _oneInch(address(lisUSD), address(lista), receiver, 100 ether, 194 ether, 1)
+    );
+    autoBuyback.buyback(
+      address(lisUSD), 100 ether, address(router), _oneInch(address(lisUSD), address(lista), receiver, 100 ether, 194 ether, 4)
+    );
+    vm.stopPrank();
+    assertEq(lista.balanceOf(receiver), 194 ether);
   }
 
   // Input and configuration checks

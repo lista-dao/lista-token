@@ -67,6 +67,8 @@ contract ListaAutoBuyback is Initializable, AccessControlUpgradeable {
     // 32 bytes for dstToken + 32 bytes for srcReceiver = 132 bytes offset
     // @dev see SWAP_FUNCTION_SELECTOR
     uint256 public constant SWAP_DST_RECEIVER_OFFSET = 132;
+    // partial fill bit of the 1inch SwapDescription flags
+    uint256 internal constant ONE_INCH_PARTIAL_FILL = 1;
 
     uint256 internal constant DAY = 1 days;
 
@@ -160,6 +162,7 @@ contract ListaAutoBuyback is Initializable, AccessControlUpgradeable {
         require(swapDesc.amount == _amountIn, "Invalid swap input amount");
         require(_tokenIn != swapDesc.dstToken, "same token");
         require(swapDesc.minReturnAmount > 0, "zero min out");
+        require(swapDesc.flags & ONE_INCH_PARTIAL_FILL == 0, "partial fill disabled");
 
         require(_extractDstReceiver(_data) == defaultReceiver, "invalid dst receiver of _data");
         uint256 beforeTokenIn = IERC20(_tokenIn).balanceOf(address(this));

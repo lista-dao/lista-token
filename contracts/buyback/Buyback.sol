@@ -29,6 +29,8 @@ contract Buyback is
   bytes32 public constant BOT = keccak256("BOT");
 
   uint256 internal constant DAY = 1 days;
+  // partial fill bit of the 1inch SwapDescription flags
+  uint256 internal constant ONE_INCH_PARTIAL_FILL = 1;
 
   bytes4 public constant SWAP_FUNCTION_SELECTOR =
     bytes4(keccak256("swap(address,(address,address,address,address,uint256,uint256,uint256),bytes)"));
@@ -178,6 +180,7 @@ contract Buyback is
     require(swapDesc.amount > 0, "Invalid swap input amount");
     require(address(swapDesc.srcToken) != tokenOut, "same token");
     require(swapDesc.minReturnAmount > 0, "zero min out");
+    require(swapDesc.flags & ONE_INCH_PARTIAL_FILL == 0, "partial fill disabled");
 
     bool isNativeSrcToken = address(swapDesc.srcToken) == SWAP_NATIVE_TOKEN_ADDRESS;
     uint256 srcTokenBalance = _getTokenBalance(address(swapDesc.srcToken), address(this));
