@@ -1,4 +1,3 @@
-import { deployProxy } from "../tasks";
 import hre from "hardhat";
 
 async function main() {
@@ -21,8 +20,23 @@ async function main() {
     router = '0x111111125421cA6dc452d289314280a0f8842A65';
   }
 
-  await deployProxy(hre, "ListaAutoBuyback", deployer, bot, receiver, router);
-  console.log("deployProxy done");
+  // listaToken is an immutable set in the implementation constructor
+  const listaToken = process.env.LISTA_TOKEN;
+  if (!listaToken) throw new Error("LISTA_TOKEN is not set");
+
+  const Contract = await hre.ethers.getContractFactory("ListaAutoBuyback");
+  const contract = await hre.upgrades.deployProxy(
+    Contract,
+    [deployer, bot, receiver, router],
+    { constructorArgs: [listaToken] }
+  );
+  await contract.waitForDeployment();
+  const proxyAddress = await contract.getAddress();
+  console.log("Proxy ListaAutoBuyback deployed to:", proxyAddress);
+  console.log(
+    "Impl ListaAutoBuyback deployed to:",
+    await hre.upgrades.erc1967.getImplementationAddress(proxyAddress)
+  );
 }
 
 main()

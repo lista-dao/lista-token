@@ -9,11 +9,14 @@ import { ListaAutoBuyback } from "../../contracts/dao/ListaAutoBuyback.sol";
 contract ListaAutoBuybackImplScript is Script {
   function setUp() public {}
 
+  // LISTA on BSC mainnet
+  address constant LISTA = 0xFceB31A79F71AC9CBDCF853519c1b12D379EdC46;
+
   function run() public {
     uint256 deployerPrivateKey = vm.envUint("DEPLOYER_PRIVATE_KEY");
 
     vm.startBroadcast(deployerPrivateKey);
-    ListaAutoBuyback buyback = new ListaAutoBuyback();
+    ListaAutoBuyback buyback = new ListaAutoBuyback(LISTA);
     vm.stopBroadcast();
     console.log("Buyback implementation address: %s", address(buyback));
   }

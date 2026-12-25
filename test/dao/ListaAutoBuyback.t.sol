@@ -31,7 +31,14 @@ contract ListaAutoBuyBackTest is Test {
     function setUp() public {
         mainnet = vm.createSelectFork("https://bsc-dataseed.binance.org");
 
-        ListaAutoBuyback autoPaybackImpl = new ListaAutoBuyback();
+        listaAutoBuyBack = _deploy(lista);
+
+        assertEq(defaultReceiver, listaAutoBuyBack.defaultReceiver());
+    }
+
+    // listaToken is immutable, so each output token needs its own implementation and proxy
+    function _deploy(address outputToken) private returns (ListaAutoBuyback) {
+        ListaAutoBuyback autoPaybackImpl = new ListaAutoBuyback(outputToken);
         TransparentUpgradeableProxy listaAutoBuyBackProxy = new TransparentUpgradeableProxy(
             address(autoPaybackImpl),
             proxyAdminOwner,
@@ -40,9 +47,7 @@ contract ListaAutoBuyBackTest is Test {
                 admin, bot, defaultReceiver, oneInchRouter
             )
         );
-        listaAutoBuyBack = ListaAutoBuyback(payable(address(listaAutoBuyBackProxy)));
-
-        assertEq(defaultReceiver, listaAutoBuyBack.defaultReceiver());
+        return ListaAutoBuyback(payable(address(listaAutoBuyBackProxy)));
     }
 
     function test_autoBuyBack_setUp() public {
@@ -106,7 +111,8 @@ contract ListaAutoBuyBackTest is Test {
     }
 
     function test_autoBuyBack_buyback_invalid_balance() public {
-        deal(lisUSD, address(listaAutoBuyBack), 1e17);
+        // swap data below carries amount = 1e17; fund less than that
+        deal(lisUSD, address(listaAutoBuyBack), 1e16);
         vm.startPrank(admin);
         listaAutoBuyBack.setTokenWhitelist(lisUSD, true);
         listaAutoBuyBack.setTokenWhitelist(lista, true);
@@ -116,7 +122,7 @@ contract ListaAutoBuyBackTest is Test {
 
         vm.startPrank(bot);
         vm.expectRevert("insufficient balance");
-        listaAutoBuyBack.buyback(lisUSD, 1e18, oneInchRouter, data);
+        listaAutoBuyBack.buyback(lisUSD, 1e17, oneInchRouter, data);
         vm.stopPrank();
     }
 
@@ -183,33 +189,41 @@ contract ListaAutoBuyBackTest is Test {
         vm.stopPrank();
     }
 
+    // Use USDT as the fixed output fixture for these existing liquid PancakeSwap paths.
+    function _configurePancakeRoute() private {
+        listaAutoBuyBack.setRouterWhitelist(pancakeRouter, true);
+        listaAutoBuyBack.setTokenWhitelist(USDT, true);
+        listaAutoBuyBack.setPriceGuard(0xf3afD82A4071f272F403dC176916141f44E6c750, 300);
+        listaAutoBuyBack.setMaxDailyLossUsd(10_000e8);
+    }
+
     function test_swapPancakeRouterERC20() public {
+        listaAutoBuyBack = _deploy(USDT);
         deal(lisUSD, address(listaAutoBuyBack), 1 ether);
         vm.startPrank(admin);
-        listaAutoBuyBack.setRouterWhitelist(pancakeRouter, true);
+        _configurePancakeRoute();
         listaAutoBuyBack.setTokenWhitelist(lisUSD, true);
-        listaAutoBuyBack.setTokenWhitelist(USDT, true);
         vm.stopPrank();
 
         IPancakeRouter.ExactInputParams memory params = IPancakeRouter.ExactInputParams({
             path: abi.encodePacked(lisUSD, uint24(500), USDT),
             recipient: listaAutoBuyBack.defaultReceiver(),
             amountIn: 1 ether,
-            amountOutMinimum: 0
+            amountOutMinimum: 1
         });
         bytes memory data = abi.encodeWithSelector(IPancakeRouter.exactInput.selector, params);
 
         vm.startPrank(bot);
-        listaAutoBuyBack.buyback(pancakeRouter, lisUSD, USDT, 1 ether, 0, data);
+        listaAutoBuyBack.buyback(pancakeRouter, lisUSD, USDT, 1 ether, 1, data);
         vm.stopPrank();
     }
 
     function test_swapPancakeRouterNative() public {
+        listaAutoBuyBack = _deploy(USDT);
         vm.deal(address(listaAutoBuyBack), 1 ether);
         vm.startPrank(admin);
-        listaAutoBuyBack.setRouterWhitelist(pancakeRouter, true);
+        _configurePancakeRoute();
         listaAutoBuyBack.setTokenWhitelist(lisUSD, true);
-        listaAutoBuyBack.setTokenWhitelist(USDT, true);
         listaAutoBuyBack.setTokenWhitelist(listaAutoBuyBack.SWAP_NATIVE_TOKEN_ADDRESS(), true);
         vm.stopPrank();
 
@@ -217,12 +231,12 @@ contract ListaAutoBuyBackTest is Test {
             path: abi.encodePacked(WBNB, uint24(500), USDT),
             recipient: listaAutoBuyBack.defaultReceiver(),
             amountIn: 1 ether,
-            amountOutMinimum: 0
+            amountOutMinimum: 1
         });
         bytes memory data = abi.encodeWithSelector(IPancakeRouter.exactInput.selector, params);
 
         vm.startPrank(bot);
-        listaAutoBuyBack.buyback(pancakeRouter, listaAutoBuyBack.SWAP_NATIVE_TOKEN_ADDRESS(), USDT, 1 ether, 0, data);
+        listaAutoBuyBack.buyback(pancakeRouter, listaAutoBuyBack.SWAP_NATIVE_TOKEN_ADDRESS(), USDT, 1 ether, 1, data);
         vm.stopPrank();
     }
 
