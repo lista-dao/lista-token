@@ -14,6 +14,7 @@ bsc-test = "${BSC_TESTNET_RPC}"
 bsc = "https://bsc-dataseed.bnbchain.org"
 sepolia = "${ETH_SEPOLIA_RPC}"
 ethereum = "${ETHEREUM_RPC}"
+robinhood = "${ROBINHOOD_RPC}"
 
 [etherscan]
 bsc-test = { key = "${BSCSCAN_API_KEY}", chain = 97, url = "https://api-testnet.bscscan.com/api" }
