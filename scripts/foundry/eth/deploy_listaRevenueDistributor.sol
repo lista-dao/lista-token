@@ -34,12 +34,14 @@ contract ListaRevenueDistributorDeploy is Script {
 
     address impl;
     address timelock;
+    address marketFactory;
     address lista;
     address[] memory tokens;
 
     if (block.chainid == 1) {
       impl = 0x6Da6cD7871626203d1cB03E501F638cEC94B6990;
       timelock = 0xa18ae79AEDA3e711E0CD64cfe1Cd06402d400D61; // TimeLock_ETH_2
+      marketFactory = 0xA2ff080D4c0b71B6c8796129DD4aCc0B09D7592c;
       lista = 0x11632069F202B06d5FF56AEB4aAbD0662dd1933b;
       tokens = new address[](4);
       tokens[0] = 0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48; // USDC
@@ -49,6 +51,7 @@ contract ListaRevenueDistributorDeploy is Script {
     } else if (block.chainid == 4663) {
       impl = 0x274Cf42caf813537A81708E5a26B7c5760eDB517;
       timelock = 0x28C7783e9F1DD7ec9ccb1939a78D0F3c3785DB41; // TimeLock_Admin_RH
+      marketFactory = 0x40c34AceCFc302a1dC3C3592eCEA52e17A0818Fe;
       lista = 0x000000000000000000000000000000000000dEaD; // no LISTA on Robinhood; non-zero placeholder
       tokens = new address[](2);
       tokens[0] = 0x5fc5360D0400a0Fd4f2af552ADD042D716F1d168; // USDG
@@ -58,6 +61,7 @@ contract ListaRevenueDistributorDeploy is Script {
     }
     require(impl.code.length > 0, "impl has no code");
     require(timelock.code.length > 0, "timelock has no code");
+    require(marketFactory.code.length > 0, "marketFactory has no code");
 
     vm.startBroadcast(pk);
 
@@ -75,6 +79,8 @@ contract ListaRevenueDistributorDeploy is Script {
     d.addTokensToWhitelist(tokens);
     d.grantRole(d.EMERGENCY_WITHDRAWER(), MANAGER_SAFE);
     d.grantRole(d.DEFAULT_ADMIN_ROLE(), MANAGER_SAFE);
+    // MarketFactory whitelists the loan token of each new market
+    d.grantRole(d.DEFAULT_ADMIN_ROLE(), marketFactory);
     d.renounceRole(d.DEFAULT_ADMIN_ROLE(), deployer);
     proxyAdmin.transferOwnership(timelock);
 
@@ -86,6 +92,7 @@ contract ListaRevenueDistributorDeploy is Script {
     require(proxyAdmin.getProxyImplementation(ITransparentUpgradeableProxy(address(proxy))) == impl, "impl via admin");
     require(!d.hasRole(d.DEFAULT_ADMIN_ROLE(), deployer), "deployer still admin");
     require(d.hasRole(d.DEFAULT_ADMIN_ROLE(), MANAGER_SAFE), "safe not admin");
+    require(d.hasRole(d.DEFAULT_ADMIN_ROLE(), marketFactory), "marketFactory not admin");
     require(d.hasRole(d.MANAGER(), MANAGER_SAFE), "safe not manager");
     require(d.hasRole(d.EMERGENCY_WITHDRAWER(), MANAGER_SAFE), "safe not withdrawer");
 
