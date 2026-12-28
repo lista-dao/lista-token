@@ -81,7 +81,7 @@ contract ListaRevenueDistributorDeploy is Script {
     d.grantRole(d.DEFAULT_ADMIN_ROLE(), MANAGER_SAFE);
     // MarketFactory whitelists the loan token of each new market
     d.grantRole(d.DEFAULT_ADMIN_ROLE(), marketFactory);
-    d.renounceRole(d.DEFAULT_ADMIN_ROLE(), deployer);
+    // The deployer keeps DEFAULT_ADMIN_ROLE for now; it must renounce the role in a later step.
     proxyAdmin.transferOwnership(timelock);
 
     vm.stopBroadcast();
@@ -90,7 +90,6 @@ contract ListaRevenueDistributorDeploy is Script {
     require(address(uint160(uint256(vm.load(address(proxy), IMPL_SLOT)))) == impl, "impl slot");
     require(proxyAdmin.owner() == timelock, "ProxyAdmin owner");
     require(proxyAdmin.getProxyImplementation(ITransparentUpgradeableProxy(address(proxy))) == impl, "impl via admin");
-    require(!d.hasRole(d.DEFAULT_ADMIN_ROLE(), deployer), "deployer still admin");
     require(d.hasRole(d.DEFAULT_ADMIN_ROLE(), MANAGER_SAFE), "safe not admin");
     require(d.hasRole(d.DEFAULT_ADMIN_ROLE(), marketFactory), "marketFactory not admin");
     require(d.hasRole(d.MANAGER(), MANAGER_SAFE), "safe not manager");
